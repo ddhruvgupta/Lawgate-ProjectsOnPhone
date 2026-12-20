@@ -1,6 +1,5 @@
 using System.Net.Http.Json;
 using System.Text.Json;
-using DotNet.Testcontainers.Builders;
 using LegalDocSystem.Domain.Entities;
 using LegalDocSystem.Domain.Enums;
 using LegalDocSystem.Infrastructure.BackgroundServices;
@@ -9,7 +8,8 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Testcontainers.PostgreSql;
+using Microsoft.Data.SqlClient;
+using Testcontainers.MsSql;
 using Xunit;
 using BCrypt.Net;
 
@@ -17,13 +17,17 @@ namespace LegalDocSystem.IntegrationTests.Infrastructure;
 
 public class TestWebAppFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
-    private readonly PostgreSqlContainer _dbContainer = new PostgreSqlBuilder()
-        .WithImage("postgres:16-alpine")
-        .WithDatabase("lawgate_test")
-        .WithUsername("testuser")
-        .WithPassword("testpassword")
-        .WithWaitStrategy(Wait.ForUnixContainer().UntilPortIsAvailable(5432))
+    // MsSqlBuilder supplies its own SA password and readiness check (waits for sqlcmd to connect).
+    private readonly MsSqlContainer _dbContainer = new MsSqlBuilder()
+        .WithImage("mcr.microsoft.com/mssql/server:2022-latest")
         .Build();
+
+    // The container's default connection string points at "master"; use a dedicated database
+    // so EF migrations create it rather than writing tables into master.
+    private string ConnectionString => new SqlConnectionStringBuilder(_dbContainer.GetConnectionString())
+    {
+        InitialCatalog = "lawgate_test"
+    }.ConnectionString;
 
     public async Task InitializeAsync()
     {
@@ -50,7 +54,7 @@ public class TestWebAppFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
             // Add DbContext pointing to the test container
             services.AddDbContext<ApplicationDbContext>(options =>
-                options.UseNpgsql(_dbContainer.GetConnectionString()));
+                options.UseSqlServer(ConnectionString));
 
             // Remove background service — it queries DB before migrations run in tests
             var cleanupDescriptor = services.SingleOrDefault(
@@ -61,7 +65,7 @@ public class TestWebAppFactory : WebApplicationFactory<Program>, IAsyncLifetime
         });
 
         // Override the connection string via WebHostBuilder settings
-        builder.UseSetting("ConnectionStrings:DefaultConnection", _dbContainer.GetConnectionString());
+        builder.UseSetting("ConnectionStrings:DefaultConnection", ConnectionString);
 
         // Inject required JWT settings so the app starts in test mode
         builder.UseSetting("Jwt:SecretKey", "integration-test-secret-key-minimum-32-chars!");

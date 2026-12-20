@@ -1,24 +1,26 @@
 services:
-  postgres:
-    image: postgres:16-alpine
-    container_name: lawgate-postgres
+  sqlserver:
+    # Local stand-in for Azure SQL Database. Needs ~2 GB RAM for Docker.
+    # The lawgate_db database itself is created by EF Core migrations on backend startup.
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: lawgate-sqlserver
     environment:
-      POSTGRES_DB: lawgate_db
-      POSTGRES_USER: lawgate_user
-      POSTGRES_PASSWORD: lawgate_dev_password_change_in_production
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: Developer
+      MSSQL_SA_PASSWORD: Lawgate_Dev_Passw0rd!
     ports:
-      - "5432:5432"
+      - "1433:1433"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./database/init:/docker-entrypoint-initdb.d
+      - sqlserver_data:/var/opt/mssql
     networks:
       - lawgate-network
     restart: unless-stopped
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U lawgate_user -d lawgate_db"]
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1' -b -o /dev/null"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 30s
 
   azurite:
     image: mcr.microsoft.com/azure-storage/azurite
@@ -47,7 +49,7 @@ services:
     container_name: lawgate-backend
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__DefaultConnection=Host=postgres;Database=lawgate_db;Username=lawgate_user;Password=lawgate_dev_password_change_in_production
+      - ConnectionStrings__DefaultConnection=Server=sqlserver,1433;Database=lawgate_db;User Id=sa;Password=Lawgate_Dev_Passw0rd!;TrustServerCertificate=True
       - ConnectionStrings__BlobStorage=DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFlqUwJPLlmEtlCDXJ1OUzFT50uSRZ6IFsuFq2UVErCz4I6tq/K1SZFPTOtr/KBHBeksoGMGw==;BlobEndpoint=http://azurite:10000/devstoreaccount1;
       - Storage__PublicBlobEndpoint=http://localhost:10000
       - ASPNETCORE_URLS=http://+:8080
@@ -55,7 +57,7 @@ services:
     ports:
       - "5059:8080"
     depends_on:
-      postgres:
+      sqlserver:
         condition: service_healthy
       azurite:
         condition: service_healthy
@@ -82,7 +84,7 @@ services:
       - /app/node_modules
 
 volumes:
-  postgres_data:
+  sqlserver_data:
   azurite_data:
 
 networks:

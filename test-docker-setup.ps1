@@ -36,19 +36,19 @@ docker-compose down 2>&1 | Out-Null
 Write-Host "SUCCESS: Cleanup complete" -ForegroundColor Green
 Write-Host ""
 
-# Step 3: Start PostgreSQL
-Write-Host "[Step 3/5] Starting PostgreSQL database..." -ForegroundColor Yellow
-Write-Host "Building and starting postgres container..." -ForegroundColor White
-docker-compose up -d postgres
+# Step 3: Start SQL Server
+Write-Host "[Step 3/5] Starting SQL Server database..." -ForegroundColor Yellow
+Write-Host "Starting sqlserver container (first start can take 20-30 s)..." -ForegroundColor White
+docker-compose up -d sqlserver
 
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "ERROR: Failed to start PostgreSQL" -ForegroundColor Red
+    Write-Host "ERROR: Failed to start SQL Server" -ForegroundColor Red
     exit 1
 }
 
-# Wait for PostgreSQL to be healthy
-Write-Host "Waiting for PostgreSQL to be ready..." -ForegroundColor White
-$maxAttempts = 30
+# Wait for SQL Server to be healthy
+Write-Host "Waiting for SQL Server to be ready..." -ForegroundColor White
+$maxAttempts = 45
 $attempt = 0
 $isHealthy = $false
 
@@ -56,7 +56,7 @@ while ($attempt -lt $maxAttempts) {
     $attempt++
     Start-Sleep -Seconds 2
     
-    $health = docker inspect --format='{{.State.Health.Status}}' lawgate-postgres 2>&1
+    $health = docker inspect --format='{{.State.Health.Status}}' lawgate-sqlserver 2>&1
     if ($health -eq "healthy") {
         $isHealthy = $true
         break
@@ -65,18 +65,18 @@ while ($attempt -lt $maxAttempts) {
 }
 
 if ($isHealthy) {
-    Write-Host "SUCCESS: PostgreSQL is healthy and ready!" -ForegroundColor Green
+    Write-Host "SUCCESS: SQL Server is healthy and ready!" -ForegroundColor Green
 }
 else {
-    Write-Host "ERROR: PostgreSQL failed to start" -ForegroundColor Red
-    Write-Host "Check logs with: docker logs lawgate-postgres" -ForegroundColor Yellow
+    Write-Host "ERROR: SQL Server failed to start" -ForegroundColor Red
+    Write-Host "Check logs with: docker logs lawgate-sqlserver" -ForegroundColor Yellow
     exit 1
 }
 Write-Host ""
 
 # Step 4: Test database connection
 Write-Host "[Step 4/5] Testing database connection..." -ForegroundColor Yellow
-$dbTest = docker exec lawgate-postgres psql -U lawgate_user -d lawgate_db -c "SELECT version();" 2>&1
+$dbTest = docker exec lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "Lawgate_Dev_Passw0rd!" -Q "SELECT @@VERSION" -h -1 2>&1
 if ($LASTEXITCODE -eq 0) {
     Write-Host "SUCCESS: Database connection works!" -ForegroundColor Green
 }
@@ -92,13 +92,13 @@ Write-Host "[Step 5/5] Setup complete!" -ForegroundColor Yellow
 Write-Host ""
 Write-Host "Database Connection Info:" -ForegroundColor Cyan
 Write-Host "  Host:     localhost" -ForegroundColor White
-Write-Host "  Port:     5432" -ForegroundColor White
-Write-Host "  Database: lawgate_db" -ForegroundColor White
-Write-Host "  Username: lawgate_user" -ForegroundColor White
-Write-Host "  Password: lawgate_dev_password_change_in_production" -ForegroundColor White
+Write-Host "  Port:     1433" -ForegroundColor White
+Write-Host "  Database: lawgate_db (created by EF migrations when the backend starts)" -ForegroundColor White
+Write-Host "  Username: sa" -ForegroundColor White
+Write-Host "  Password: Lawgate_Dev_Passw0rd!" -ForegroundColor White
 Write-Host ""
 Write-Host "Connection String:" -ForegroundColor Cyan
-Write-Host "Host=localhost;Database=lawgate_db;Username=lawgate_user;Password=lawgate_dev_password_change_in_production" -ForegroundColor Gray
+Write-Host "Server=localhost,1433;Database=lawgate_db;User Id=sa;Password=Lawgate_Dev_Passw0rd!;TrustServerCertificate=True" -ForegroundColor Gray
 Write-Host ""
 
 Write-Host "================================================================" -ForegroundColor Cyan
@@ -108,12 +108,12 @@ Write-Host ""
 
 Write-Host "Useful Commands:" -ForegroundColor Cyan
 Write-Host "  View containers:     docker ps" -ForegroundColor White
-Write-Host "  View logs:           docker logs lawgate-postgres" -ForegroundColor White
-Write-Host "  Stop database:       docker-compose stop postgres" -ForegroundColor White
-Write-Host "  Start database:      docker-compose start postgres" -ForegroundColor White
+Write-Host "  View logs:           docker logs lawgate-sqlserver" -ForegroundColor White
+Write-Host "  Stop database:       docker-compose stop sqlserver" -ForegroundColor White
+Write-Host "  Start database:      docker-compose start sqlserver" -ForegroundColor White
 Write-Host "  Remove all:          docker-compose down -v" -ForegroundColor White
 Write-Host ""
-Write-Host "  Connect to DB:       docker exec -it lawgate-postgres psql -U lawgate_user -d lawgate_db" -ForegroundColor White
+Write-Host "  Connect to DB:       docker exec -it lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Lawgate_Dev_Passw0rd!' -d lawgate_db" -ForegroundColor White
 Write-Host ""
 Write-Host "Next Steps:" -ForegroundColor Yellow
 Write-Host "  1. Initialize backend:  cd backend && dotnet new webapi -n LegalDocSystem.API" -ForegroundColor White

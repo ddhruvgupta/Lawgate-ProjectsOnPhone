@@ -52,7 +52,7 @@ jobs:
           path: backend/**/*.trx
 
   # ---------------------------------------------------------------------------
-  # Backend — integration tests (real PostgreSQL via Testcontainers)
+  # Backend — integration tests (real SQL Server via Testcontainers)
   # ---------------------------------------------------------------------------
   backend-integration:
     name: Backend Integration Tests

@@ -1,5 +1,6 @@
 using LegalDocSystem.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace LegalDocSystem.Infrastructure.Data;
 
@@ -17,6 +18,28 @@ public class ApplicationDbContext : DbContext
     public DbSet<Document> Documents { get; set; }
     public DbSet<ProjectPermission> ProjectPermissions { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
+
+    private const int TokenHashMaxLength = 64;
+    private const string BinaryCollation = "Latin1_General_BIN2";
+
+    protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+    {
+        // All DateTimes are stored as UTC. SQL Server's datetime2 has no time zone, so values come
+        // back as DateTimeKind.Unspecified and would serialise to JSON without the trailing "Z"
+        // (browsers would then read them as local time). Stamp them as UTC on read.
+        configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        configurationBuilder.Properties<DateTime?>().HaveConversion<UtcDateTimeConverter>();
+    }
+
+    private sealed class UtcDateTimeConverter : ValueConverter<DateTime, DateTime>
+    {
+        public UtcDateTimeConverter()
+            : base(
+                v => v.Kind == DateTimeKind.Local ? v.ToUniversalTime() : v,
+                v => DateTime.SpecifyKind(v, DateTimeKind.Utc))
+        {
+        }
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -53,9 +76,16 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.Email).IsRequired().HasMaxLength(200);
             entity.Property(e => e.PasswordHash).IsRequired();
             entity.HasIndex(e => new { e.CompanyId, e.Email }).IsUnique();
+
+            // Token columns hold Base64 SHA-256 hashes (44 chars) and are looked up by equality.
+            // Bounded length so they can be indexed (SQL Server cannot index nvarchar(max)), and a
+            // binary collation because Base64 is case-sensitive while the default collation is not.
+            entity.Property(e => e.RefreshToken).HasMaxLength(TokenHashMaxLength).UseCollation(BinaryCollation);
+            entity.Property(e => e.ResetToken).HasMaxLength(TokenHashMaxLength).UseCollation(BinaryCollation);
+            entity.Property(e => e.EmailVerificationToken).HasMaxLength(TokenHashMaxLength).UseCollation(BinaryCollation);
             entity.HasIndex(e => e.RefreshToken)
                 .HasDatabaseName("ix_users_refreshtoken")
-                .HasFilter("\"RefreshToken\" IS NOT NULL");
+                .HasFilter("[RefreshToken] IS NOT NULL");
             
             // Relationships
             entity.HasMany(e => e.ProjectPermissions)
@@ -133,7 +163,10 @@ public class ApplicationDbContext : DbContext
             entity.HasIndex(e => new { e.CompanyId, e.CreatedAt });
             entity.HasIndex(e => new { e.UserId, e.CreatedAt });
             entity.HasIndex(e => new { e.EntityType, e.EntityId });
-            entity.HasIndex(e => new { e.CompanyId, e.EntityType, e.CreatedAt }).HasDatabaseName("ix_auditlogs_company_entity");
+            // CreatedAt DESC so the audit-log query's filter and ORDER BY CreatedAt DESC use one index scan.
+            entity.HasIndex(e => new { e.CompanyId, e.EntityType, e.CreatedAt })
+                .HasDatabaseName("ix_auditlogs_company_entity")
+                .IsDescending(false, false, true);
         });
     }
 
