@@ -76,7 +76,6 @@ export const VerifyEmailPage: React.FC = () => {
             </p>
             <p className="text-gray-600">
               If you've already verified your email or accepted your invitation, just sign in.
-              If your link has expired, contact your administrator.
             </p>
             <div className="flex flex-col gap-2 items-center mt-2">
               <Link
@@ -84,6 +83,12 @@ export const VerifyEmailPage: React.FC = () => {
                 className="text-sm font-medium text-primary-600 hover:text-primary-500"
               >
                 Sign in
+              </Link>
+              <Link
+                to="/resend-verification"
+                className="text-sm font-medium text-gray-500 hover:text-gray-700"
+              >
+                Link expired? Send a new one
               </Link>
             </div>
           </>

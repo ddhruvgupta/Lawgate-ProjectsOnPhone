@@ -46,6 +46,9 @@ function App() {
               <Route path="/forgot-password" element={<GuestRoute><ForgotPasswordPage /></GuestRoute>} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
+              {/* Public, not GuestRoute: unverified users can't log in, and logged-in
+                  users reach it from the dashboard's verification banner. */}
+              <Route path="/resend-verification" element={<ResendVerificationPage />} />
 
               {/* Protected — all rendered inside the sidebar Layout */}
               <Route
@@ -59,7 +62,6 @@ function App() {
                           <Route path="/projects" element={<ProjectsPage />} />
                           <Route path="/projects/:id" element={<ProjectDetailPage />} />
                           <Route path="/documents" element={<DocumentsPage />} />
-                          <Route path="/resend-verification" element={<ResendVerificationPage />} />
                           <Route path="/team" element={
                             <RoleGuard allowedRoles={['CompanyOwner', 'Admin']}>
                               <TeamPage />

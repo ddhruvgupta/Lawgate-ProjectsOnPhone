@@ -53,7 +53,7 @@ export const LoginPage: React.FC = () => {
               <p>{error}</p>
               {showResendVerification && (
                 <p className="mt-2 text-sm">
-                  <Link to="/resend-verification" className="font-medium underline">
+                  <Link to="/resend-verification" state={{ email }} className="font-medium underline">
                     Resend verification email
                   </Link>
                 </p>
