@@ -131,8 +131,9 @@ class ApiService {
     return response.data;
   }
 
-  async verifyEmail(token: string): Promise<ApiResponse<null>> {
-    const response = await this.api.post<ApiResponse<null>>('/auth/verify-email', { token });
+  // data.userId is the account the token verified, which may not be the signed-in one.
+  async verifyEmail(token: string): Promise<ApiResponse<{ userId: number } | null>> {
+    const response = await this.api.post<ApiResponse<{ userId: number } | null>>('/auth/verify-email', { token });
     return response.data;
   }
 

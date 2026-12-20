@@ -110,12 +110,15 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
+  // userId is the account the verification token belonged to. Only that user is
+  // marked: someone signed in as B who opens A's link (or whose session switches
+  // to B in another tab while A's request is in flight) must stay unverified.
   // Functional update so a caller holding an older render's copy of this
-  // function (e.g. from before the session was restored) still updates the
-  // current user rather than a stale null.
-  const markEmailVerified = () => {
+  // function (e.g. from before the session was restored) checks the current
+  // user rather than a stale one.
+  const markEmailVerified = (userId: number) => {
     setUser((prev) => {
-      if (!prev) return prev;
+      if (!prev || prev.id !== userId) return prev;
       const updatedUser = { ...prev, isEmailVerified: true };
       localStorage.setItem('user', JSON.stringify(updatedUser));
       return updatedUser;

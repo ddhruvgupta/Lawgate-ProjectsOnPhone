@@ -366,7 +366,7 @@ public class AuthService : IAuthService
         return true;
     }
 
-    public async Task<bool> VerifyEmailAsync(string token)
+    public async Task<int?> VerifyEmailAsync(string token)
     {
         var tokenHash = HashToken(token);
 
@@ -377,7 +377,7 @@ public class AuthService : IAuthService
             || user.EmailVerificationTokenExpiry < DateTime.UtcNow)
         {
             _logger.LogWarning("Invalid or expired email verification token");
-            return false;
+            return null;
         }
 
         user.IsEmailVerified = true;
@@ -386,7 +386,7 @@ public class AuthService : IAuthService
         await _context.SaveChangesAsync();
 
         _logger.LogInformation("Email verified for user: {Email}", user.Email);
-        return true;
+        return user.Id;
     }
 
     public async Task ResendVerificationEmailAsync(string email)

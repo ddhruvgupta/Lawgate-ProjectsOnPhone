@@ -10,6 +10,7 @@ public interface IAuthService
     Task<bool> ValidateTokenAsync(string token);
     Task ForgotPasswordAsync(string email);
     Task<bool> ResetPasswordAsync(string token, string newPassword);
-    Task<bool> VerifyEmailAsync(string token);
+    /// <summary>Verifies the account the token belongs to. Returns that user's id, or null if the token is invalid or expired.</summary>
+    Task<int?> VerifyEmailAsync(string token);
     Task ResendVerificationEmailAsync(string email);
 }

@@ -4,9 +4,9 @@ import { isAxiosError } from 'axios';
 import { apiService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 
-// invalid: the API rejected the token (used, expired or malformed).
-// unreachable: no answer (timeout, network, cold start); the link may still be good.
-type Status = 'verifying' | 'success' | 'invalid' | 'unreachable';
+// invalid: the endpoint rejected the token (HTTP 400: used, expired or malformed).
+// retry: anything else (no answer, cold start, 429 rate limit, 5xx); the link may still be good.
+type Status = 'verifying' | 'success' | 'invalid' | 'retry';
 
 export const VerifyEmailPage: React.FC = () => {
   const [searchParams] = useSearchParams();
@@ -26,7 +26,9 @@ export const VerifyEmailPage: React.FC = () => {
           setStatus('invalid');
           return;
         }
-        markEmailVerified();
+        // The token decides whose account was verified; markEmailVerified only
+        // updates the signed-in user if it's that account.
+        if (res.data?.userId != null) markEmailVerified(res.data.userId);
         setStatus('success');
         const destination = isAuthenticated ? '/dashboard' : '/login';
         redirectTimerRef.current = setTimeout(() => {
@@ -34,9 +36,7 @@ export const VerifyEmailPage: React.FC = () => {
         }, 2000);
       })
       .catch((err: unknown) => {
-        // An HTTP error response means the API looked at the token and refused it.
-        // No response means we never heard back, so don't claim the link is bad.
-        setStatus(isAxiosError(err) && err.response ? 'invalid' : 'unreachable');
+        setStatus(isAxiosError(err) && err.response?.status === 400 ? 'invalid' : 'retry');
       });
 
   // Wait for AuthContext to restore the session first. Email links open as a
@@ -89,12 +89,12 @@ export const VerifyEmailPage: React.FC = () => {
           </>
         )}
 
-        {status === 'unreachable' && (
+        {status === 'retry' && (
           <>
             <div className="text-amber-400 text-5xl">!</div>
-            <h2 className="text-2xl font-bold text-gray-900">We couldn't reach the server</h2>
+            <h2 className="text-2xl font-bold text-gray-900">We couldn't verify your email just now</h2>
             <p className="text-gray-600">
-              It may still be starting up, which can take up to a minute. Try again in a moment.
+              The server may be starting up or busy. Wait a moment, then try again.
             </p>
             <div className="flex flex-col gap-2 items-center mt-2">
               <button

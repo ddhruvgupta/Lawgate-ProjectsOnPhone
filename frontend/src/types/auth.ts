@@ -50,7 +50,8 @@ export interface AuthContextType {
   logout: () => void;
   forgotPassword: (email: string) => Promise<void>;
   resetPassword: (token: string, newPassword: string, confirmPassword: string) => Promise<void>;
-  markEmailVerified: () => void;
+  /** Marks the signed-in user verified, but only if they are the user with this id. */
+  markEmailVerified: (userId: number) => void;
   isAuthenticated: boolean;
   isLoading: boolean;
 }
