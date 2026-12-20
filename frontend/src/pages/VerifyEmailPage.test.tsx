@@ -117,23 +117,23 @@ describe('VerifyEmailPage', () => {
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 
-  it('shows Verification Failed when the API returns success: false', async () => {
+  it('shows the unusable-link message when the API returns success: false', async () => {
     mockVerifyEmail.mockResolvedValueOnce({ success: false, message: 'Token expired' })
     renderPage()
 
-    await waitFor(() => expect(screen.getByText('Verification Failed')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText("This link can't be used")).toBeInTheDocument())
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 
-  it('shows Verification Failed when the API call throws', async () => {
+  it('shows the unusable-link message when the API call throws', async () => {
     mockVerifyEmail.mockRejectedValueOnce(new Error('Network error'))
     renderPage()
 
-    await waitFor(() => expect(screen.getByText('Verification Failed')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText("This link can't be used")).toBeInTheDocument())
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 
-  it('shows Verification Failed immediately when no token is present in the URL', async () => {
+  it('shows the unusable-link message immediately when no token is present in the URL', async () => {
     mockAuth({ isAuthenticated: false })
     render(
       <MemoryRouter initialEntries={['/verify-email']}>
@@ -142,7 +142,7 @@ describe('VerifyEmailPage', () => {
     )
 
     // The microtask-based state update resolves quickly
-    await waitFor(() => expect(screen.getByText('Verification Failed')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText("This link can't be used")).toBeInTheDocument())
     expect(mockVerifyEmail).not.toHaveBeenCalled()
   })
 })

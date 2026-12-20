@@ -67,17 +67,23 @@ export const VerifyEmailPage: React.FC = () => {
 
         {status === 'error' && (
           <>
-            <div className="text-red-400 text-5xl">✗</div>
-            <h2 className="text-2xl font-bold text-gray-900">Verification Failed</h2>
+            <div className="text-amber-400 text-5xl">!</div>
+            <h2 className="text-2xl font-bold text-gray-900">This link can't be used</h2>
+            {/* Each link works once, so a second click (e.g. on an invitation
+                already accepted) lands here even though the email is verified. */}
             <p className="text-gray-600">
-              The verification link is invalid or has expired.
+              It may have already been used, or it has expired.
+            </p>
+            <p className="text-gray-600">
+              If you've already verified your email or accepted your invitation, just sign in.
+              If your link has expired, contact your administrator.
             </p>
             <div className="flex flex-col gap-2 items-center mt-2">
               <Link
                 to="/login"
                 className="text-sm font-medium text-primary-600 hover:text-primary-500"
               >
-                Back to sign in
+                Sign in
               </Link>
             </div>
           </>
