@@ -22,12 +22,54 @@ export const ResendVerificationPage: React.FC = () => {
   const { user, isLoading: authLoading } = useAuth();
   const location = useLocation();
   const prefilledEmail = (location.state as { email?: string } | null)?.email ?? '';
+  const loggedInEmail = user?.email ?? null;
 
+  // On a hard refresh `user` is null until AuthContext restores the session,
+  // so don't choose between auto-send and the form until it has loaded.
+  if (authLoading) {
+    return (
+      <Shell>
+        <p className="text-center text-sm text-gray-500">Loading…</p>
+      </Shell>
+    );
+  }
+
+  // Keyed by the signed-in address: AuthContext follows login/logout in other
+  // tabs, and a different user must get fresh state (a new auto-send, no
+  // leftover "sent" confirmation). Requests from the old instance can't update
+  // the new one.
+  return (
+    <ResendVerificationContent
+      key={loggedInEmail ?? 'signed-out'}
+      loggedInEmail={loggedInEmail}
+      prefilledEmail={prefilledEmail}
+    />
+  );
+};
+
+const Shell: React.FC<{ subtitle?: string; children: React.ReactNode }> = ({ subtitle, children }) => (
+  <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 px-4">
+    <div className="max-w-md w-full space-y-8 bg-white p-10 rounded-xl shadow-2xl">
+      <div>
+        <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
+          {APP_NAME} — Verify your email
+        </h2>
+        {subtitle && <p className="mt-2 text-center text-sm text-gray-600">{subtitle}</p>}
+      </div>
+      {children}
+    </div>
+  </div>
+);
+
+const ResendVerificationContent: React.FC<{
+  loggedInEmail: string | null;
+  prefilledEmail: string;
+}> = ({ loggedInEmail, prefilledEmail }) => {
   const [email, setEmail] = useState(prefilledEmail);
+  // The address actually sent to; the confirmation shows this, not the field.
+  const [submittedEmail, setSubmittedEmail] = useState('');
   const [status, setStatus] = useState<Status>('idle');
   const autoSentRef = useRef(false);
-
-  const loggedInEmail = user?.email ?? null;
 
   // State is only set in the promise callbacks, so this is safe to call from an effect.
   const request = (address: string) =>
@@ -37,18 +79,19 @@ export const ResendVerificationPage: React.FC = () => {
       .catch(() => setStatus('error'));
 
   const send = (address: string) => {
+    setSubmittedEmail(address);
     setStatus('sending');
     request(address);
   };
 
-  // Logged-in users: send once, after the auth state has loaded (on a hard
-  // refresh `user` is null until AuthContext restores the session). No
-  // 'sending' state needed: 'idle' already renders as "Sending…" when logged in.
+  // Logged-in users: send once on arrival. No 'sending' state needed: 'idle'
+  // already renders as "Sending…" when logged in.
   useEffect(() => {
-    if (authLoading || !loggedInEmail || autoSentRef.current) return;
+    if (!loggedInEmail || autoSentRef.current) return;
     autoSentRef.current = true;
     request(loggedInEmail);
-  }, [authLoading, loggedInEmail]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,20 +102,24 @@ export const ResendVerificationPage: React.FC = () => {
     ? { to: '/dashboard', label: 'Back to dashboard' }
     : { to: '/login', label: 'Back to sign in' };
 
-  const renderBody = () => {
-    if (authLoading || (loggedInEmail && (status === 'idle' || status === 'sending'))) {
-      return <p className="text-center text-sm text-gray-500">Sending verification email…</p>;
-    }
+  if (loggedInEmail && (status === 'idle' || status === 'sending')) {
+    return (
+      <Shell>
+        <p className="text-center text-sm text-gray-500">Sending verification email…</p>
+      </Shell>
+    );
+  }
 
-    if (status === 'sent') {
-      return (
+  if (status === 'sent') {
+    return (
+      <Shell>
         <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-4 rounded-lg text-sm">
           <p className="font-medium">Check your email</p>
           <p className="mt-1">
             {loggedInEmail ? (
               <>We sent a new verification link to <span className="font-mono">{loggedInEmail}</span>.</>
             ) : (
-              <>If <span className="font-mono">{email.trim()}</span> belongs to an account that still needs
+              <>If <span className="font-mono">{submittedEmail}</span> belongs to an account that still needs
               verifying, we've sent it a new verification link.</>
             )}{' '}
             The link expires in 24 hours. Check your spam folder if it doesn't arrive.
@@ -83,12 +130,14 @@ export const ResendVerificationPage: React.FC = () => {
             </Link>
           </p>
         </div>
-      );
-    }
+      </Shell>
+    );
+  }
 
-    if (loggedInEmail) {
-      // Logged-in send failed; there's no form to retry from, so offer a button.
-      return (
+  if (loggedInEmail) {
+    // Logged-in send failed; there's no form to retry from, so offer a button.
+    return (
+      <Shell>
         <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-4 rounded-lg text-sm">
           <p className="font-medium">Could not send email</p>
           <p className="mt-1">Something went wrong. Please try again.</p>
@@ -105,10 +154,14 @@ export const ResendVerificationPage: React.FC = () => {
             </Link>
           </div>
         </div>
-      );
-    }
+      </Shell>
+    );
+  }
 
-    return (
+  const sending = status === 'sending';
+
+  return (
+    <Shell subtitle="Enter your email and we'll send you a new verification link.">
       <form className="space-y-6" onSubmit={handleSubmit}>
         {status === 'error' && (
           <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
@@ -126,19 +179,20 @@ export const ResendVerificationPage: React.FC = () => {
             type="email"
             autoComplete="email"
             required
+            disabled={sending}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent"
+            className="appearance-none relative block w-full px-3 py-2 border border-gray-300 placeholder-gray-500 text-gray-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
             placeholder="Enter your email"
           />
         </div>
 
         <button
           type="submit"
-          disabled={status === 'sending'}
+          disabled={sending}
           className="group relative w-full flex justify-center py-3 px-4 border border-transparent text-sm font-medium rounded-lg text-white bg-primary-600 hover:bg-primary-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-primary-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
-          {status === 'sending' ? 'Sending...' : 'Send verification link'}
+          {sending ? 'Sending...' : 'Send verification link'}
         </button>
 
         <div className="text-center text-sm">
@@ -147,24 +201,6 @@ export const ResendVerificationPage: React.FC = () => {
           </Link>
         </div>
       </form>
-    );
-  };
-
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 px-4">
-      <div className="max-w-md w-full space-y-8 bg-white p-10 rounded-xl shadow-2xl">
-        <div>
-          <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900">
-            {APP_NAME} — Verify your email
-          </h2>
-          {!loggedInEmail && !authLoading && status !== 'sent' && (
-            <p className="mt-2 text-center text-sm text-gray-600">
-              Enter your email and we'll send you a new verification link.
-            </p>
-          )}
-        </div>
-        {renderBody()}
-      </div>
-    </div>
+    </Shell>
   );
 };

@@ -87,6 +87,23 @@ describe('ResendVerificationPage', () => {
       expect(screen.getByRole('link', { name: 'Back to sign in' })).toHaveAttribute('href', '/login')
     })
 
+    it('locks the field while sending and confirms the address actually sent to', async () => {
+      mockAuth()
+      let resolveSend!: (v: unknown) => void
+      mockResendVerification.mockReturnValueOnce(new Promise((r) => { resolveSend = r }))
+      renderPage({ email: 'first@example.com' })
+
+      await userEvent.click(screen.getByRole('button', { name: 'Send verification link' }))
+
+      const input = screen.getByLabelText('Email address')
+      expect(input).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Sending...' })).toBeDisabled()
+
+      resolveSend({ success: true })
+      await waitFor(() => expect(screen.getByText('Check your email')).toBeInTheDocument())
+      expect(screen.getByText('first@example.com')).toBeInTheDocument()
+    })
+
     it('shows an error and keeps the form when the request fails', async () => {
       mockAuth()
       mockResendVerification.mockRejectedValueOnce(new Error('Network error'))
@@ -115,9 +132,33 @@ describe('ResendVerificationPage', () => {
       mockAuth({ isLoading: true })
       renderPage()
 
-      expect(screen.getByText('Sending verification email…')).toBeInTheDocument()
+      expect(screen.getByText('Loading…')).toBeInTheDocument()
       expect(screen.queryByLabelText('Email address')).not.toBeInTheDocument()
       expect(mockResendVerification).not.toHaveBeenCalled()
+    })
+
+    it('starts over for a different user when the session changes in another tab', async () => {
+      mockAuth({ user: loggedInUser, isAuthenticated: true })
+      const { rerender } = renderPage()
+      await waitFor(() => expect(screen.getByText('Check your email')).toBeInTheDocument())
+
+      // Another tab logs in as a different user; AuthContext updates in place.
+      let resolveSecond!: (v: unknown) => void
+      mockResendVerification.mockReturnValueOnce(new Promise((r) => { resolveSecond = r }))
+      mockAuth({ user: { email: 'other@example.com' } as User, isAuthenticated: true })
+      rerender(
+        <MemoryRouter initialEntries={['/resend-verification']}>
+          <ResendVerificationPage />
+        </MemoryRouter>,
+      )
+
+      // No leftover confirmation: a fresh send for the new user is in flight.
+      expect(screen.getByText('Sending verification email…')).toBeInTheDocument()
+      expect(mockResendVerification).toHaveBeenLastCalledWith('other@example.com')
+
+      resolveSecond({ success: true })
+      await waitFor(() => expect(screen.getByText('other@example.com')).toBeInTheDocument())
+      expect(mockResendVerification).toHaveBeenCalledTimes(2)
     })
 
     it('offers a retry when the automatic send fails', async () => {
