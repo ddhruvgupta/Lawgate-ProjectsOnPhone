@@ -1,50 +1,74 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams, useNavigate } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { apiService } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 
-type Status = 'verifying' | 'success' | 'error';
+// invalid: the API rejected the token (used, expired or malformed).
+// unreachable: no answer (timeout, network, cold start); the link may still be good.
+type Status = 'verifying' | 'success' | 'invalid' | 'unreachable';
 
 export const VerifyEmailPage: React.FC = () => {
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token') ?? '';
   const [status, setStatus] = useState<Status>('verifying');
-  const { markEmailVerified, isAuthenticated } = useAuth();
+  const { markEmailVerified, isAuthenticated, isLoading: authLoading, user } = useAuth();
   const navigate = useNavigate();
   const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const startedRef = useRef(false);
 
-  useEffect(() => {
-    if (!token) {
-      // Use a microtask to avoid setState synchronously inside the effect body
-      Promise.resolve().then(() => setStatus('error'));
-      return;
-    }
-
+  // State is only set in promise callbacks, so this is safe to call from an effect.
+  const verify = () =>
     apiService
       .verifyEmail(token)
       .then((res) => {
-        if (res.success) {
-          markEmailVerified();
-          setStatus('success');
-          // Capture destination now, before the 2 s delay, so we aren't relying
-          // on a stale closure captured at effect-creation time.
-          const destination = isAuthenticated ? '/dashboard' : '/login';
-          redirectTimerRef.current = setTimeout(() => {
-            navigate(destination, { replace: true });
-          }, 2000);
-        } else {
-          setStatus('error');
+        if (!res.success) {
+          setStatus('invalid');
+          return;
         }
+        markEmailVerified();
+        setStatus('success');
+        const destination = isAuthenticated ? '/dashboard' : '/login';
+        redirectTimerRef.current = setTimeout(() => {
+          navigate(destination, { replace: true });
+        }, 2000);
       })
-      .catch(() => setStatus('error'));
+      .catch((err: unknown) => {
+        // An HTTP error response means the API looked at the token and refused it.
+        // No response means we never heard back, so don't claim the link is bad.
+        setStatus(isAxiosError(err) && err.response ? 'invalid' : 'unreachable');
+      });
 
-    return () => {
-      if (redirectTimerRef.current !== null) {
-        clearTimeout(redirectTimerRef.current);
-      }
-    };
+  // Wait for AuthContext to restore the session first. Email links open as a
+  // hard page load, and before the restore `user` is null, so markEmailVerified
+  // would do nothing and the "not verified" banner would stay. The ref stops a
+  // second call (StrictMode re-runs effects in dev); tokens are single-use, so a
+  // second call would fail and could overwrite the success.
+  useEffect(() => {
+    if (authLoading || startedRef.current) return;
+    startedRef.current = true;
+    if (!token) {
+      // Use a microtask to avoid setState synchronously inside the effect body
+      Promise.resolve().then(() => setStatus('invalid'));
+      return;
+    }
+    verify();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [authLoading, token]);
+
+  useEffect(() => () => {
+    if (redirectTimerRef.current !== null) {
+      clearTimeout(redirectTimerRef.current);
+    }
+  }, []);
+
+  const retry = () => {
+    setStatus('verifying');
+    verify();
+  };
+
+  // A signed-in user who is already verified has nothing to resend.
+  const offerResend = !(isAuthenticated && user?.isEmailVerified);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 px-4">
@@ -65,7 +89,26 @@ export const VerifyEmailPage: React.FC = () => {
           </>
         )}
 
-        {status === 'error' && (
+        {status === 'unreachable' && (
+          <>
+            <div className="text-amber-400 text-5xl">!</div>
+            <h2 className="text-2xl font-bold text-gray-900">We couldn't reach the server</h2>
+            <p className="text-gray-600">
+              It may still be starting up, which can take up to a minute. Try again in a moment.
+            </p>
+            <div className="flex flex-col gap-2 items-center mt-2">
+              <button
+                type="button"
+                onClick={retry}
+                className="text-sm font-medium text-primary-600 hover:text-primary-500"
+              >
+                Try again
+              </button>
+            </div>
+          </>
+        )}
+
+        {status === 'invalid' && (
           <>
             <div className="text-amber-400 text-5xl">!</div>
             <h2 className="text-2xl font-bold text-gray-900">This link can't be used</h2>
@@ -84,12 +127,14 @@ export const VerifyEmailPage: React.FC = () => {
               >
                 Sign in
               </Link>
-              <Link
-                to="/resend-verification"
-                className="text-sm font-medium text-gray-500 hover:text-gray-700"
-              >
-                Link expired? Send a new one
-              </Link>
+              {offerResend && (
+                <Link
+                  to="/resend-verification"
+                  className="text-sm font-medium text-gray-500 hover:text-gray-700"
+                >
+                  Link expired? Send a new one
+                </Link>
+              )}
             </div>
           </>
         )}

@@ -110,11 +110,16 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
+  // Functional update so a caller holding an older render's copy of this
+  // function (e.g. from before the session was restored) still updates the
+  // current user rather than a stale null.
   const markEmailVerified = () => {
-    if (!user) return;
-    const updatedUser = { ...user, isEmailVerified: true };
-    setUser(updatedUser);
-    localStorage.setItem('user', JSON.stringify(updatedUser));
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updatedUser = { ...prev, isEmailVerified: true };
+      localStorage.setItem('user', JSON.stringify(updatedUser));
+      return updatedUser;
+    });
   };
 
   const value: AuthContextType = {

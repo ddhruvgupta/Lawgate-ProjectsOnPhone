@@ -159,7 +159,8 @@ public class UserServiceTests : IDisposable
         var saved = await _context.Users.FirstAsync(u => u.Email == "invited@test.com");
         saved.IsEmailVerified.Should().BeFalse();
         saved.EmailVerificationToken.Should().NotBeNullOrEmpty();
-        saved.EmailVerificationTokenExpiry.Should().BeAfter(DateTime.UtcNow);
+        // Invite links get 7 days (not the 24h of a self-service resend): invitees may not read email right away.
+        saved.EmailVerificationTokenExpiry.Should().BeCloseTo(DateTime.UtcNow.AddDays(7), TimeSpan.FromMinutes(1));
     }
 
     [Fact]
@@ -207,6 +208,9 @@ public class UserServiceTests : IDisposable
             System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
         var saved = await _context.Users.SingleAsync(u => u.Email == "verifylink@test.com");
         saved.EmailVerificationToken.Should().Be(expectedHash);
+
+        // The invite email does the verifying, so no second, separate verification email goes out.
+        await emailService.DidNotReceiveWithAnyArgs().SendEmailVerificationAsync(default!, default!, default!);
     }
 
     [Fact]

@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import type { AuthContextType } from '../types/auth'
 import type { User } from '../types'
@@ -39,14 +40,23 @@ function mockAuth(overrides: Partial<AuthContextType> = {}) {
   } as AuthContextType)
 }
 
-const loggedInUser = { email: 'owner@example.com' } as User
+// Unverified: the only signed-in users the page sends for (e.g. just registered).
+const loggedInUser = { email: 'owner@example.com', isEmailVerified: false } as User
+
+// StrictMode, as in main.tsx: it re-runs effects in dev, so these tests also
+// catch a double send if the autoSentRef guard is removed.
+function page(state?: { email?: string }) {
+  return (
+    <StrictMode>
+      <MemoryRouter initialEntries={[{ pathname: '/resend-verification', state }]}>
+        <ResendVerificationPage />
+      </MemoryRouter>
+    </StrictMode>
+  )
+}
 
 function renderPage(state?: { email?: string }) {
-  return render(
-    <MemoryRouter initialEntries={[{ pathname: '/resend-verification', state }]}>
-      <ResendVerificationPage />
-    </MemoryRouter>,
-  )
+  return render(page(state))
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────────
@@ -111,8 +121,24 @@ describe('ResendVerificationPage', () => {
 
       await userEvent.click(screen.getByRole('button', { name: 'Send verification link' }))
 
-      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not send the email'))
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not send the email right now'))
+      expect(screen.getByRole('alert')).not.toHaveTextContent(/check the address/i)
       expect(screen.getByLabelText('Email address')).toBeInTheDocument()
+    })
+
+    it('says "too many requests" when the API rate-limits the request', async () => {
+      mockAuth()
+      mockResendVerification.mockRejectedValueOnce(
+        Object.assign(new Error('Request failed with status code 429'), {
+          isAxiosError: true,
+          response: { status: 429 },
+        }),
+      )
+      renderPage({ email: 'invitee@example.com' })
+
+      await userEvent.click(screen.getByRole('button', { name: 'Send verification link' }))
+
+      await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Too many requests right now'))
     })
   })
 
@@ -126,6 +152,15 @@ describe('ResendVerificationPage', () => {
       expect(mockResendVerification).toHaveBeenCalledWith('owner@example.com')
       expect(screen.queryByLabelText('Email address')).not.toBeInTheDocument()
       expect(screen.getByRole('link', { name: 'Back to dashboard' })).toHaveAttribute('href', '/dashboard')
+    })
+
+    it('tells an already-verified user so, without sending anything', () => {
+      mockAuth({ user: { email: 'done@example.com', isEmailVerified: true } as User, isAuthenticated: true })
+      renderPage()
+
+      expect(screen.getByText('Your email is already verified')).toBeInTheDocument()
+      expect(screen.queryByText('Check your email')).not.toBeInTheDocument()
+      expect(mockResendVerification).not.toHaveBeenCalled()
     })
 
     it('waits for the auth state to load before deciding', () => {
@@ -145,12 +180,8 @@ describe('ResendVerificationPage', () => {
       // Another tab logs in as a different user; AuthContext updates in place.
       let resolveSecond!: (v: unknown) => void
       mockResendVerification.mockReturnValueOnce(new Promise((r) => { resolveSecond = r }))
-      mockAuth({ user: { email: 'other@example.com' } as User, isAuthenticated: true })
-      rerender(
-        <MemoryRouter initialEntries={['/resend-verification']}>
-          <ResendVerificationPage />
-        </MemoryRouter>,
-      )
+      mockAuth({ user: { email: 'other@example.com', isEmailVerified: false } as User, isAuthenticated: true })
+      rerender(page())
 
       // No leftover confirmation: a fresh send for the new user is in flight.
       expect(screen.getByText('Sending verification email…')).toBeInTheDocument()

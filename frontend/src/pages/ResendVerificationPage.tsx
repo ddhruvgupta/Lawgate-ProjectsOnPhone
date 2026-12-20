@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { useAuth } from '../contexts/AuthContext';
 import { apiService } from '../services/api';
 import { APP_NAME } from '../constants/app';
@@ -34,6 +35,25 @@ export const ResendVerificationPage: React.FC = () => {
     );
   }
 
+  // Signed-in users are almost always verified already (login refuses unverified
+  // users; only a just-registered user isn't). The API silently sends nothing
+  // for them, so don't auto-send or claim a link went out.
+  if (user?.isEmailVerified) {
+    return (
+      <Shell>
+        <div className="bg-green-50 border border-green-200 text-green-800 px-4 py-4 rounded-lg text-sm">
+          <p className="font-medium">Your email is already verified</p>
+          <p className="mt-1">There's nothing more to do.</p>
+          <p className="mt-3">
+            <Link to="/dashboard" className="font-medium text-primary-600 hover:text-primary-500">
+              Back to dashboard
+            </Link>
+          </p>
+        </div>
+      </Shell>
+    );
+  }
+
   // Keyed by the signed-in address: AuthContext follows login/logout in other
   // tabs, and a different user must get fresh state (a new auto-send, no
   // leftover "sent" confirmation). Requests from the old instance can't update
@@ -46,6 +66,12 @@ export const ResendVerificationPage: React.FC = () => {
     />
   );
 };
+
+// 429 comes from the API's shared rate limiter, not from anything the user typed.
+const sendErrorMessage = (rateLimited: boolean) =>
+  rateLimited
+    ? 'Too many requests right now. Please wait a minute and try again.'
+    : 'Could not send the email right now. Please try again in a minute.';
 
 const Shell: React.FC<{ subtitle?: string; children: React.ReactNode }> = ({ subtitle, children }) => (
   <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-primary-50 to-primary-100 px-4">
@@ -69,6 +95,7 @@ const ResendVerificationContent: React.FC<{
   // The address actually sent to; the confirmation shows this, not the field.
   const [submittedEmail, setSubmittedEmail] = useState('');
   const [status, setStatus] = useState<Status>('idle');
+  const [rateLimited, setRateLimited] = useState(false);
   const autoSentRef = useRef(false);
 
   // State is only set in the promise callbacks, so this is safe to call from an effect.
@@ -76,7 +103,10 @@ const ResendVerificationContent: React.FC<{
     apiService
       .resendVerification(address)
       .then(() => setStatus('sent'))
-      .catch(() => setStatus('error'));
+      .catch((err: unknown) => {
+        setRateLimited(isAxiosError(err) && err.response?.status === 429);
+        setStatus('error');
+      });
 
   const send = (address: string) => {
     setSubmittedEmail(address);
@@ -140,7 +170,7 @@ const ResendVerificationContent: React.FC<{
       <Shell>
         <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-4 rounded-lg text-sm">
           <p className="font-medium">Could not send email</p>
-          <p className="mt-1">Something went wrong. Please try again.</p>
+          <p className="mt-1">{sendErrorMessage(rateLimited)}</p>
           <div className="mt-3 flex gap-4">
             <button
               type="button"
@@ -165,7 +195,7 @@ const ResendVerificationContent: React.FC<{
       <form className="space-y-6" onSubmit={handleSubmit}>
         {status === 'error' && (
           <div role="alert" className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded">
-            Could not send the email. Check the address and try again.
+            {sendErrorMessage(rateLimited)}
           </div>
         )}
 

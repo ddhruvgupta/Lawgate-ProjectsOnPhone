@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor, act } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { render, screen, waitFor, act, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import type { AuthContextType } from '../types/auth'
 
@@ -125,12 +126,91 @@ describe('VerifyEmailPage', () => {
     expect(mockNavigate).not.toHaveBeenCalled()
   })
 
-  it('shows the unusable-link message when the API call throws', async () => {
-    mockVerifyEmail.mockRejectedValueOnce(new Error('Network error'))
+  it('shows the unusable-link message when the API rejects the token (HTTP 400)', async () => {
+    mockVerifyEmail.mockRejectedValueOnce(
+      Object.assign(new Error('Request failed with status code 400'), {
+        isAxiosError: true,
+        response: { status: 400 },
+      }),
+    )
     renderPage()
 
     await waitFor(() => expect(screen.getByText("This link can't be used")).toBeInTheDocument())
     expect(mockNavigate).not.toHaveBeenCalled()
+  })
+
+  it('does not call a link unusable when the server never answered, and lets the user retry', async () => {
+    // e.g. axios timeout during an F1 cold start / serverless DB resume
+    mockVerifyEmail.mockRejectedValueOnce(new Error('timeout of 15000ms exceeded'))
+    renderPage()
+
+    await waitFor(() => expect(screen.getByText("We couldn't reach the server")).toBeInTheDocument())
+    expect(screen.queryByText("This link can't be used")).not.toBeInTheDocument()
+
+    mockVerifyEmail.mockResolvedValueOnce({ success: true })
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+
+    await waitFor(() => expect(screen.getByText('Email Verified!')).toBeInTheDocument())
+    expect(mockVerifyEmail).toHaveBeenCalledTimes(2)
+    expect(mockVerifyEmail).toHaveBeenLastCalledWith('valid-token')
+  })
+
+  it('waits for the session to be restored before verifying', async () => {
+    mockVerifyEmail.mockResolvedValue({ success: true })
+    mockAuth({ isLoading: true })
+    const { rerender } = render(
+      <MemoryRouter initialEntries={['/verify-email?token=valid-token']}>
+        <VerifyEmailPage />
+      </MemoryRouter>,
+    )
+    expect(mockVerifyEmail).not.toHaveBeenCalled()
+
+    // Session restored: now verify, and markEmailVerified runs against the restored user.
+    mockAuth({ isLoading: false, isAuthenticated: true })
+    rerender(
+      <MemoryRouter initialEntries={['/verify-email?token=valid-token']}>
+        <VerifyEmailPage />
+      </MemoryRouter>,
+    )
+    await waitFor(() => expect(screen.getByText('Email Verified!')).toBeInTheDocument())
+    expect(mockVerifyEmail).toHaveBeenCalledOnce()
+    expect(mockMarkEmailVerified).toHaveBeenCalledOnce()
+  })
+
+  it('verifies only once under StrictMode (tokens are single-use)', async () => {
+    mockVerifyEmail.mockResolvedValue({ success: true })
+    mockAuth({ isAuthenticated: false })
+    render(
+      <StrictMode>
+        <MemoryRouter initialEntries={['/verify-email?token=valid-token']}>
+          <VerifyEmailPage />
+        </MemoryRouter>
+      </StrictMode>,
+    )
+
+    await waitFor(() => expect(screen.getByText('Email Verified!')).toBeInTheDocument())
+    expect(mockVerifyEmail).toHaveBeenCalledOnce()
+  })
+
+  it('hides "send a new one" from a signed-in user who is already verified', async () => {
+    mockVerifyEmail.mockResolvedValueOnce({ success: false })
+    mockAuth({ isAuthenticated: true, user: { isEmailVerified: true } as AuthContextType['user'] })
+    render(
+      <MemoryRouter initialEntries={['/verify-email?token=used-token']}>
+        <VerifyEmailPage />
+      </MemoryRouter>,
+    )
+
+    await waitFor(() => expect(screen.getByText("This link can't be used")).toBeInTheDocument())
+    expect(screen.queryByText(/Send a new one/)).not.toBeInTheDocument()
+  })
+
+  it('offers "send a new one" to a signed-out user', async () => {
+    mockVerifyEmail.mockResolvedValueOnce({ success: false })
+    renderPage('used-token', false)
+
+    await waitFor(() => expect(screen.getByText("This link can't be used")).toBeInTheDocument())
+    expect(screen.getByRole('link', { name: /Send a new one/ })).toHaveAttribute('href', '/resend-verification')
   })
 
   it('shows the unusable-link message immediately when no token is present in the URL', async () => {
