@@ -10,6 +10,7 @@ using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Serilog;
+using System.Reflection;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -198,10 +199,16 @@ app.UseAuthorization();
 
 app.MapControllers().RequireRateLimiting("global");
 
-// Health check endpoint
-app.MapGet("/health", () => Results.Ok(new { 
-    status = "healthy", 
-    timestamp = DateTime.UtcNow 
+// Health check endpoint. Doesn't touch the database, so it never wakes a paused one.
+// "version" is the assembly's informational version; CI builds with
+// -p:SourceRevisionId=<commit sha>, so it ends in "+<sha>" and the deploy workflow
+// can tell the new build from the old process still answering.
+var buildVersion = Assembly.GetExecutingAssembly()
+    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+app.MapGet("/health", () => Results.Ok(new {
+    status = "healthy",
+    version = buildVersion,
+    timestamp = DateTime.UtcNow
 }))
 .WithName("HealthCheck");
 

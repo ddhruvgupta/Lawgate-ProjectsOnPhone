@@ -12,13 +12,18 @@
 // Service's system-assigned managed identity is added as a contained database
 // user by infra/scripts/deploy.ps1 (Bicep can't run T-SQL).
 //
-// Can be deployed on its own (migration plan Phase 3A):
+// The Entra admin below is applied only when the server is CREATED; redeploying
+// with a different admin doesn't change it. Change it with:
+//   az sql server ad-admin update -g <rg> -s <server> --display-name <name> --object-id <oid>
+//
+// Can be deployed on its own (migration plan Phase 3A). Use the same location as
+// main.bicepparam:
 //   az deployment group create -g <rg> -f infra/modules/sql-database.bicep \
-//     -p serverName=<name> entraAdminLogin=<upn> entraAdminObjectId=<oid>
+//     -p location=centralindia serverName=<name> entraAdminLogin=<upn> entraAdminObjectId=<oid>
 // ---------------------------------------------------------------------------
 
-@description('Azure region for the SQL logical server and database')
-param location string = resourceGroup().location
+@description('Azure region for the SQL logical server and database. Required (no default) so a standalone deploy can\'t land in a different region from main.bicep.')
+param location string
 
 @description('SQL logical server name — globally unique, lowercase letters, digits and hyphens, 1-63 chars')
 @minLength(1)

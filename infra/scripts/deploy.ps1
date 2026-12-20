@@ -32,10 +32,13 @@
 
 .PARAMETER SqlEntraAdminLogin
     Display name (user UPN or group name) of the Azure SQL server's Microsoft
-    Entra admin. Defaults to the signed-in Azure CLI user.
+    Entra admin. If omitted: the existing server's current admin, or, when no
+    SQL server exists yet, the signed-in Azure CLI user.
+    The template sets the admin only when it CREATES the server; later deploys
+    don't change it. To change it, use: az sql server ad-admin update.
 
 .PARAMETER SqlEntraAdminObjectId
-    Object ID of the Azure SQL Entra admin. Defaults to the signed-in user.
+    Object ID of the Azure SQL Entra admin (same defaults as above).
     Give both admin parameters, or neither.
 
 .PARAMETER SqlEntraAdminPrincipalType
@@ -74,9 +77,9 @@ param(
 
     [string] $JwtSecret = '',
 
-    # Azure SQL Microsoft Entra admin — defaults to the signed-in Azure CLI user.
-    # Pin a group here (with -SqlEntraAdminPrincipalType Group) so the admin doesn't
-    # change depending on who runs the script.
+    # Azure SQL Microsoft Entra admin. Defaults to the existing server's admin, or
+    # the signed-in Azure CLI user when the server doesn't exist yet. Only used when
+    # the server is created; see the help above.
     [string] $SqlEntraAdminLogin = '',
     [string] $SqlEntraAdminObjectId = '',
     [ValidateSet('User', 'Group')]
@@ -182,7 +185,8 @@ function Invoke-SqlAsEntraUser([string]$serverFqdn, [string]$database, [string]$
     $token = az account get-access-token --resource 'https://database.windows.net/' --query accessToken -o tsv
     if (-not $token) { throw "Could not get an Azure SQL access token from az CLI. Run 'az login' and retry." }
 
-    $maxAttempts = 6
+    # A new firewall rule can take up to 5 minutes to take effect, so retry for ~6 min.
+    $maxAttempts = 12
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         $conn = New-Object System.Data.SqlClient.SqlConnection
         $conn.ConnectionString = "Server=tcp:$serverFqdn,1433;Database=$database;Encrypt=True;TrustServerCertificate=False;Connect Timeout=60"
@@ -199,8 +203,8 @@ function Invoke-SqlAsEntraUser([string]$serverFqdn, [string]$database, [string]$
             return
         } catch {
             if ($attempt -eq $maxAttempts) { throw }
-            Write-Host "  Attempt $attempt failed ($($_.Exception.Message.Split([Environment]::NewLine)[0])) - retrying in 20s..." -ForegroundColor DarkYellow
-            Start-Sleep -Seconds 20
+            Write-Host "  Attempt $attempt/$maxAttempts failed ($($_.Exception.Message.Split([Environment]::NewLine)[0])) - retrying in 30s..." -ForegroundColor DarkYellow
+            Start-Sleep -Seconds 30
         } finally {
             $conn.Dispose()
         }
@@ -286,9 +290,35 @@ if (-not $rgExists) {
 if (-not $SkipBicep) {
     Write-Step 4 "Bicep infrastructure deployment"
 
-    # Azure SQL Entra admin: explicit params win; otherwise the signed-in az CLI user.
+    # Azure SQL Entra admin. The template only applies it when it creates the server,
+    # so: explicit params > the existing server's admin > the signed-in az CLI user.
     if ([string]::IsNullOrEmpty($SqlEntraAdminLogin) -ne [string]::IsNullOrEmpty($SqlEntraAdminObjectId)) {
         throw "Pass both -SqlEntraAdminLogin and -SqlEntraAdminObjectId, or neither."
+    }
+    $adminSource = 'parameters'
+    if (-not $SqlEntraAdminObjectId) {
+        # 'Continue' so az stderr under 2>$null doesn't become a terminating error in PS 5.1.
+        $savedEAP4 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $sqlServers = @(az sql server list --resource-group $ResourceGroup --query '[].name' -o tsv 2>$null |
+            Where-Object { $_ -is [string] -and $_.Trim() -ne '' })
+        $ErrorActionPreference = $savedEAP4
+        if ($sqlServers.Count -gt 1) {
+            throw "Found $($sqlServers.Count) SQL servers in '$ResourceGroup' ($($sqlServers -join ', ')). Pass -SqlEntraAdminLogin and -SqlEntraAdminObjectId explicitly."
+        }
+        if ($sqlServers.Count -eq 1) {
+            $ErrorActionPreference = 'Continue'
+            $existingAdminJson = az sql server ad-admin list --resource-group $ResourceGroup --server $sqlServers[0] `
+                --query '[0].{login:login, sid:sid}' -o json 2>$null
+            $ErrorActionPreference = $savedEAP4
+            $existingAdmin = if ($existingAdminJson) { ($existingAdminJson -join "`n") | ConvertFrom-Json } else { $null }
+            if ($existingAdmin -and $existingAdmin.sid) {
+                $SqlEntraAdminLogin    = $existingAdmin.login
+                $SqlEntraAdminObjectId = $existingAdmin.sid
+                $adminSource = "existing admin of $($sqlServers[0])"
+                # ad-admin list doesn't report user vs group; the template ignores it on an
+                # existing server anyway, so the declared type only has to be valid.
+            }
+        }
     }
     if (-not $SqlEntraAdminObjectId) {
         if ($SqlEntraAdminPrincipalType -ne 'User') {
@@ -298,8 +328,48 @@ if (-not $SkipBicep) {
         if (-not $me) { throw "Could not read the signed-in user. Pass -SqlEntraAdminLogin and -SqlEntraAdminObjectId explicitly." }
         $SqlEntraAdminLogin    = $me.upn
         $SqlEntraAdminObjectId = $me.id
+        $adminSource = 'signed-in user'
     }
-    Write-Host "  Azure SQL Entra admin: $SqlEntraAdminLogin ($SqlEntraAdminPrincipalType)" -ForegroundColor DarkGray
+    Write-Host "  Azure SQL Entra admin: $SqlEntraAdminLogin ($adminSource)" -ForegroundColor DarkGray
+
+    # F1 pre-flight. Bicep updates the plan before the site, and Azure refuses to scale a
+    # plan to Free while a site on it still has Always On, regional VNet integration or
+    # deployment slots. Removing a property from the template doesn't clear it on the live
+    # site either. Stop here, before anything changes, instead of failing mid-deploy.
+    $paramsText = Get-Content (Join-Path $InfraRoot 'main.bicepparam') -Raw
+    if ($paramsText -match "(?m)^\s*param\s+appServiceSkuName\s*=\s*'F1'") {
+        Write-Host "  Checking the web app can move to the F1 plan..."
+        $savedEAP4 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        $sitesJson = az webapp list --resource-group $ResourceGroup `
+            --query '[].{name:name, vnet:virtualNetworkSubnetId}' -o json 2>$null
+        # Assign first, then @(): in PS 5.1 ConvertFrom-Json emits a JSON array as ONE object,
+        # so @(... | ConvertFrom-Json) would nest it.
+        $parsedSites = if ($sitesJson) { ($sitesJson -join "`n") | ConvertFrom-Json } else { $null }
+        $sites = @($parsedSites)
+        $blockers = @()
+        foreach ($site in $sites) {
+            if (-not $site) { continue }
+            if ($site.vnet) {
+                $blockers += "  az webapp vnet-integration remove -g $ResourceGroup -n $($site.name)"
+            }
+            $alwaysOn = az webapp config show -g $ResourceGroup -n $site.name --query alwaysOn -o tsv 2>$null
+            if ($alwaysOn -eq 'true') {
+                $blockers += "  az webapp config set -g $ResourceGroup -n $($site.name) --always-on false"
+            }
+            $slots = @(az webapp deployment slot list -g $ResourceGroup -n $site.name --query '[].name' -o tsv 2>$null |
+                Where-Object { $_ -is [string] -and $_.Trim() -ne '' })
+            foreach ($slot in $slots) {
+                $blockers += "  az webapp deployment slot delete -g $ResourceGroup -n $($site.name) --slot $slot"
+            }
+        }
+        $ErrorActionPreference = $savedEAP4
+        if ($blockers.Count -gt 0) {
+            Write-Host "  The plan can't be scaled to F1 until these are removed. Run:" -ForegroundColor Yellow
+            $blockers | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }
+            Write-Host "  then confirm 'az webapp show -g $ResourceGroup -n <app> --query virtualNetworkSubnetId' is empty, and re-run." -ForegroundColor Yellow
+            throw "F1 pre-flight failed: the web app still uses features the Free tier doesn't support."
+        }
+    }
 
     # Resolve secure params: CLI flag > Key Vault > interactive prompt.
     # On re-runs the value already exists in Key Vault so no prompt appears.
@@ -330,7 +400,9 @@ if (-not $SkipBicep) {
         --parameters sqlEntraAdminLogin=$SqlEntraAdminLogin `
         --parameters sqlEntraAdminObjectId=$SqlEntraAdminObjectId `
         --parameters sqlEntraAdminPrincipalType=$SqlEntraAdminPrincipalType `
-        --no-pretty-print 2>&1 | Where-Object { $_ -notmatch '^WARNING' } | Select-Object -Last 30
+        2>&1 | Where-Object { $_ -notmatch '^WARNING' } | Out-Host
+    # Check before confirming: one SQL server and database created, the plan changed to F1,
+    # and nothing deleted (the Postgres server isn't in the template, so it's left alone).
     $ErrorActionPreference = $savedEAP2
 
     $confirm = Read-Host "  Proceed with deployment? (y/N)"
@@ -415,17 +487,31 @@ if (-not $SkipDbUser) {
         throw "Database server, database or web app name unknown (no Azure SQL outputs from the last Bicep deployment). Run without -SkipBicep first, or pass -SkipDbUser."
     }
 
+    # Remove rules left behind by an earlier run that was interrupted before its cleanup.
+    $savedEAP5a = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $staleRules = @(az sql server firewall-rule list --resource-group $ResourceGroup --server $script:DbServerName `
+        --query "[?starts_with(name, 'DeployScript-')].name" -o tsv 2>$null |
+        Where-Object { $_ -is [string] -and $_.Trim() -ne '' })
+    foreach ($rule in $staleRules) {
+        Write-Host "  Removing leftover firewall rule $rule..."
+        az sql server firewall-rule delete --resource-group $ResourceGroup --server $script:DbServerName --name $rule 2>$null | Out-Null
+    }
+    $ErrorActionPreference = $savedEAP5a
+
     $myIp = (Invoke-RestMethod 'https://api.ipify.org?format=json').ip
     $firewallRuleName = "DeployScript-$(Get-Date -Format 'yyyyMMddHHmmss')"
-    Write-Host "  Adding temporary firewall rule for $myIp..."
-    az sql server firewall-rule create `
-        --resource-group $ResourceGroup `
-        --server $script:DbServerName `
-        --name $firewallRuleName `
-        --start-ip-address $myIp `
-        --end-ip-address $myIp | Out-Null
 
     try {
+        # Created inside the try so the finally removes it even if creation half-succeeds.
+        Write-Host "  Adding temporary firewall rule for $myIp..."
+        az sql server firewall-rule create `
+            --resource-group $ResourceGroup `
+            --server $script:DbServerName `
+            --name $firewallRuleName `
+            --start-ip-address $myIp `
+            --end-ip-address $myIp | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "Could not create the temporary firewall rule (az exit $LASTEXITCODE)." }
+
         # @name is passed as a SqlParameter; QUOTENAME guards the dynamic DDL.
         $createUserSql = @'
 IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = @name)
@@ -448,8 +534,15 @@ END;
             --resource-group $ResourceGroup `
             --server $script:DbServerName `
             --name $firewallRuleName 2>$null | Out-Null
+        $deleteExit = $LASTEXITCODE
         $ErrorActionPreference = $savedEAP5
-        Write-Host "  Temporary firewall rule removed"
+        if ($deleteExit -eq 0) {
+            Write-Host "  Temporary firewall rule removed"
+        } else {
+            Write-Warning ("Could not remove firewall rule '$firewallRuleName' (it lets $myIp reach the SQL server). " +
+                "Remove it by hand: az sql server firewall-rule delete -g $ResourceGroup -s $($script:DbServerName) -n $firewallRuleName " +
+                "(the next run of this script also removes it).")
+        }
     }
 } else {
     Write-Step 5 "Skipping database user setup (-SkipDbUser)"

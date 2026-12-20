@@ -46,7 +46,9 @@ jobs:
 
       - name: Build
         working-directory: backend
-        run: dotnet build LegalDocSystem.API/LegalDocSystem.API.csproj --no-restore --configuration Release --runtime linux-x64
+        # SourceRevisionId puts the commit sha in /health's "version", so the
+        # health check below can confirm this build is the one answering.
+        run: dotnet build LegalDocSystem.API/LegalDocSystem.API.csproj --no-restore --configuration Release --runtime linux-x64 -p:SourceRevisionId=${{ github.sha }}
 
       - name: Publish
         working-directory: backend
@@ -75,14 +77,21 @@ jobs:
           package: backend/deploy-backend.zip
 
       - name: Verify health check
+        env:
+          HEALTH_URL: ${{ secrets.AZURE_API_URL }}/health
+          EXPECTED_SHA: ${{ github.sha }}
         run: |
           # F1 cold start plus startup migrations against a serverless DB that
           # may be resuming from auto-pause (up to ~60 s): poll instead of one fixed wait.
-          for i in $(seq 1 12); do
-            if curl --fail --silent --max-time 30 "${{ secrets.AZURE_API_URL }}/health"; then
-              echo; echo "Healthy after attempt $i"; exit 0
+          # The old process can keep answering for a while after the zip deploy, so only a
+          # response carrying this commit's sha counts. Startup migrations run before the
+          # app listens and stop it on failure, so the new build answering means they worked.
+          for i in $(seq 1 16); do
+            body=$(curl --fail --silent --max-time 30 "$HEALTH_URL" || true)
+            if [[ "$body" == *"$EXPECTED_SHA"* ]]; then
+              echo "$body"; echo "New build healthy after attempt $i"; exit 0
             fi
-            echo "Attempt $i: not healthy yet, retrying in 15s..."
+            echo "Attempt $i: new build not answering yet (${body:-no response}), retrying in 15s..."
             sleep 15
           done
-          echo "API did not become healthy"; exit 1
+          echo "The new build did not become healthy within 4 minutes"; exit 1

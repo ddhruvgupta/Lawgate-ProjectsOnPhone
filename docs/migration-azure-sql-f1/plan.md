@@ -6,9 +6,9 @@ to the App Service Free tier (F1).
 
 **Branch:** `feat/azure-sql-f1` off `main`.
 
-**Status (2026-12-19):** Phase 1 done (commit `9715485`). Phase 2 done in code; `az bicep build` and
-`build-params` pass, but nothing has been deployed and `what-if` hasn't been run yet (needs `az login`).
-Phase 0, 3 and 4 not started.
+**Status (2026-12-19):** Phase 1 done (commit `9715485`). Phase 2 done in code (commit `4d81060`, plus
+the review fixes after it); `az bicep build` and `build-params` pass, but nothing has been deployed and
+`what-if` hasn't been run yet (needs `az login`). Phase 0, 3 and 4 not started.
 
 **Expected saving:** PostgreSQL Flexible B1ms + 32 GB storage (about $15–25/mo) and App Service B1
 (about $13/mo) both go to $0. The VNet, delegated subnets and private DNS zone are no longer needed.
@@ -25,7 +25,7 @@ Phase 0, 3 and 4 not started.
 | App hosting | App Service plan `F1`, `alwaysOn: false`, no VNet integration | $0. Acceptable for current usage. Revisit (Container Apps) before the AI document-analysis feature ships. |
 | Migrations | Keep applying them at startup (`Program.cs`). Drop the CI migration path. | Avoids giving the GitHub service principal DB access and managing runner firewall rules. EF Core 9+ `Migrate()` takes its own database lock, so the Postgres advisory lock isn't needed. |
 
-| Production data | **Start fresh.** No data copy. | Current production data is test data. Existing test users and projects will be gone after cutover. Blobs already in the storage account become orphaned; delete the `legal-documents` container contents at cutover. |
+| Production data | **Start fresh.** No data copy. | Current production data is test data. Existing test users and projects will be gone after cutover. Blobs already in the storage account become orphaned; delete the pre-cutover ones in Phase 4, not at cutover, so a rollback still finds them. |
 
 ---
 
@@ -178,26 +178,45 @@ login → upload → download flow works locally, and timestamps in API response
   doesn't set `autoPauseDelay`. `maxVCores` defaults to 2 (as in Microsoft's free-offer examples), `minCapacity` 0.5.
 - **SQL server name:** `main.bicep` names it `${appName}-${environment}-sql-<6-char suffix>`, the same
   suffix as the web app (`lawgate-prod-api-<suffix>`), so it's `lawgate-prod-sql-<suffix>`.
-- **Entra admin:** `main.bicepparam` leaves `sqlEntraAdminLogin`/`sqlEntraAdminObjectId` empty, and
-  `deploy.ps1` fills them with the signed-in az CLI user unless `-SqlEntraAdminLogin`/`-SqlEntraAdminObjectId`
-  are given. Running the script as a different person therefore changes the admin. Pin an Entra group
-  (`-SqlEntraAdminPrincipalType Group`) to avoid that.
+- **Entra admin:** the server's `administrators` block is applied only when the server is **created**;
+  later deployments don't change it. `main.bicepparam` leaves `sqlEntraAdminLogin`/`sqlEntraAdminObjectId`
+  empty and `deploy.ps1` always supplies them: `-SqlEntraAdminLogin`/`-SqlEntraAdminObjectId` if given, else
+  the existing SQL server's current admin, else the signed-in az CLI user. So the first deploy decides the
+  admin; prefer an Entra group (`-SqlEntraAdminPrincipalType Group`). To change it afterwards:
+  `az sql server ad-admin update -g project-management -s <server> --display-name <name> --object-id <oid>`.
+  Whoever runs step 5 must be that admin or a member of the admin group.
+- **F1 pre-flight in `deploy.ps1`:** Bicep updates the plan before the site, and Azure refuses to scale a
+  plan to Free while a site on it still has Always On, regional VNet integration or slots. Dropping
+  `virtualNetworkSubnetId` from the template also doesn't remove the live integration. So when
+  `appServiceSkuName` is `F1`, step 4 checks the web app first and stops, printing the exact `az` commands to
+  run, before anything is changed. The runbook (3B) does these by hand first.
 - **App Service SKU:** `appServiceSkuName` param (`F1` default; `B1`–`B3` allowed). `alwaysOn` follows it
   (off on F1, on otherwise). The `/health` check stays: it doesn't query the DB, so it doesn't block auto-pause.
 - **DB user step (deploy.ps1 step 5) doesn't use sqlcmd.** It runs the T-SQL through the SqlClient built into
   PowerShell with a token from `az account get-access-token --resource https://database.windows.net/`, so no
   go-sqlcmd install is needed (Windows ships the legacy ODBC `sqlcmd`, which lacks `--authentication-method`).
-  It adds and removes a temporary firewall rule for the caller's IP, and retries for up to ~2 min to cover
-  rule propagation and a DB resume. It's idempotent and also re-adds `db_owner` if missing.
+  It adds and removes a temporary firewall rule for the caller's IP (and first deletes any `DeployScript-*`
+  rule an interrupted earlier run left behind), and retries for up to ~6 min, because a new firewall rule can
+  take up to 5 min to apply and the DB may be resuming. If the rule can't be removed it prints a warning with
+  the delete command. It's idempotent and also re-adds `db_owner` if missing.
   `-SkipMigrations` is replaced by `-SkipDbUser`; the old local-migration steps are gone.
-- **Workflow health check** polls `/health` for up to 3 min instead of a fixed 45 s wait. Startup migrations
-  run before `app.Run()` and rethrow on failure, so a healthy response means migrations succeeded.
+- **Workflow health check:** the build stamps the commit sha into the assembly
+  (`-p:SourceRevisionId=${{ github.sha }}`), `/health` returns it as `version`, and the workflow polls for up
+  to 4 min until `/health` answers **with this commit's sha** (the old process can keep answering for a while
+  after a zip deploy). Startup migrations run before `app.Run()` and rethrow on failure, so the new build
+  answering means migrations succeeded.
+- **`deploy.ps1` what-if** now prints the full, readable what-if (it used to show only the last 30 lines of
+  JSON).
+- **Frontend request timeout** raised from 15 s to 90 s (`frontend/src/services/api.ts`), so a cold start plus
+  a DB resume is slow rather than an error.
 - **Key Vault:** the `DatabaseConnectionString` secret is no longer in the template, but an incremental
   deployment won't delete it. It still holds the Postgres password; delete it in Phase 4.
 
-**Exit criteria for Phase 2:** `az deployment group what-if` shows the SQL server and database added,
-the plan changed to F1, the web app's VNet integration removed, and **no deletion of the Postgres
-server yet** (it's outside the template, so what-if won't delete it; confirm this).
+**Exit criteria for Phase 2:** a full `what-if` (command in 3B.4) shows the SQL server and database
+added, the plan changed to F1, and **nothing deleted**: the Postgres server, VNet and Key Vault secret are
+outside the template, so an incremental deploy leaves them alone. Don't expect what-if to show the VNet
+integration being removed: removing a property from the template doesn't remove it from the live site,
+which is why 3B.2 removes it by hand.
 
 ---
 
@@ -214,47 +233,101 @@ Do this in a quiet window. Expect about 30–60 min of downtime.
 
    ```bash
    az deployment group create -g project-management -f infra/modules/sql-database.bicep \
-     -p serverName=lawgate-prod-sql-<suffix> entraAdminLogin=<your UPN> entraAdminObjectId=<your object id>
+     -p location=centralindia serverName=lawgate-prod-sql-<suffix> \
+        entraAdminLogin=<admin UPN or group name> entraAdminObjectId=<object id> \
+        entraAdminPrincipalType=<User|Group>
    ```
+   `location` is required and must match `location` in `main.bicepparam`. The admin set here is
+   permanent until changed with `az sql server ad-admin update`; later `deploy.ps1` runs keep it.
    Don't deploy the full `main.bicep` yet: it switches the app's connection string and removes its VNet
    integration.
 2. The managed-identity user and the schema don't need separate steps: `deploy.ps1` creates the user
-   right after its Bicep step (3B.3), and the app applies migrations when it starts (3B.5).
+   right after its Bicep step (3B.5), and the app applies migrations when it starts (3B.6-3B.7).
 
 ### 3B. Switch over (fresh start, no data copy)
 
-1. Stop the web app.
-2. Empty the `legal-documents` blob container. Its blobs belong to test rows that won't exist in the new DB.
-3. Deploy the full `main.bicep` with `deploy.ps1 -ResourceGroup project-management -SkipFrontend`.
-   This switches the connection string, removes VNet integration, turns off Always On, scales the plan
-   to F1, and (step 5) creates the app's database user. Check the what-if output before confirming:
-   no Postgres deletion, one SQL server.
-4. Merge `feat/azure-sql-f1` → `main`. The deploy workflow pushes the new code.
-5. Start the web app. Watch Log Stream / App Insights for the startup migration ("no pending
-   migrations") and the first successful queries.
-6. Register a new company and admin (the DB is empty), then smoke test: log in, create a project, upload, download, invite a user (email link), password reset,
-   and check audit-log timestamps display in local time correctly.
+Run these from a checkout of `feat/azure-sql-f1`. Note the UTC time you start (for Phase 4.2).
+
+1. Stop the web app: `az webapp stop -g project-management -n <webapp>`.
+2. Remove what the Free tier doesn't support. Azure won't scale the plan to F1 while the site still has
+   them, and the Bicep deploy can't remove them itself:
+   ```bash
+   az webapp config set -g project-management -n <webapp> --always-on false
+   az webapp vnet-integration remove -g project-management -n <webapp>
+   az webapp show -g project-management -n <webapp> --query virtualNetworkSubnetId   # must be null/empty
+   az webapp deployment slot list -g project-management -n <webapp> -o table           # must be empty
+   ```
+   (`deploy.ps1` checks the same things and stops before changing anything if any are left.)
+3. Optional but recommended: scale the plan on its own first, so a refusal shows up here rather than
+   mid-deploy: `az appservice plan update -g project-management -n <plan> --sku F1`.
+4. Run a full what-if and read it: one SQL server and one database created, the plan on F1, the web app's
+   connection string and Always On changed, **nothing deleted**.
+   ```bash
+   az deployment group what-if -g project-management -f infra/main.bicep -p infra/main.bicepparam \
+     -p jwtSecretKey=<from Key Vault> sqlEntraAdminLogin=<admin> sqlEntraAdminObjectId=<oid> \
+        sqlEntraAdminPrincipalType=<User|Group>
+   ```
+5. Deploy the infrastructure and create the app's database user, without deploying code:
+   `deploy.ps1 -ResourceGroup project-management -SkipBackend -SkipFrontend` (add the
+   `-SqlEntraAdmin*` parameters if you want a group as admin). It shows the same what-if and asks before
+   deploying.
+6. Start the web app: `az webapp start -g project-management -n <webapp>`. It's still running the old
+   Postgres build, which can't use the new connection string, so it fails to start. That's expected for the
+   few minutes until step 7 finishes.
+7. Merge `feat/azure-sql-f1` → `main`. The deploy workflow (approve the `production` environment if asked)
+   deploys the new code, and its health check passes only when `/health` reports the merge commit's sha.
+8. In Log Stream / App Insights, look for "Applying pending database migrations" then "Database migrations
+   applied successfully" (the first start applies `InitialCreate` to the empty DB). "Failed to apply
+   database migrations on startup" means the app stopped; see Rollback.
+9. Register a new company and admin (the DB is empty), then smoke test: log in, create a project, upload,
+   download, invite a user (email link), password reset, and check audit-log timestamps display in local
+   time correctly.
 
 ### Rollback (until Phase 4)
-Redeploy the previous commit, restore the B1 plan with VNet integration (previous `main.json`) and
-the Key Vault connection string. Postgres is untouched. Because the data is test data, there's
-nothing to copy back.
+Postgres, its VNet and the Key Vault secret `DatabaseConnectionString` are untouched until Phase 4, so
+rolling back is redeploying the old template and code.
+
+1. If Postgres has been stopped (by hand or by the stop automation), start it:
+   `az postgres flexible-server start -g project-management -n <postgres server>`.
+2. Check out the last pre-merge commit of `main` (e.g. in a separate worktree) and run **its**
+   `infra/scripts/deploy.ps1 -ResourceGroup project-management -SkipFrontend`. The old template puts the plan
+   back on B1 and restores Always On, VNet integration and the Key Vault reference for the Postgres
+   connection string; the old script deploys the Postgres build of the API.
+3. Revert the merge on `main` (`git revert -m 1 <merge commit>`) and push, so the deploy workflow and every
+   later push deploy Postgres code again. Without this, the next backend push redeploys SQL Server code.
+4. The new SQL server can stay (it's free) or be deleted. Nothing needs copying back: the data is test data,
+   and the old blobs are still there because they're only removed in Phase 4.
+
+**If the 3B.5 deploy fails partway:** the deployment is incremental, so whatever was applied stays and the
+rest is unchanged. Read the error (`az deployment group show -g project-management -n main`), fix the cause,
+and re-run the same command; it's safe to repeat. If you'd rather abort, use the rollback steps above; the
+old template re-enables Always On and VNet integration that 3B.2 removed.
 
 ---
 
 ## Phase 4 — Decommission and guard rails (1–2 weeks after cutover)
 
-1. **Delete** the Postgres server (no dump needed for test data) rather than stopping it: a stopped
-   Flexible Server restarts automatically after 7 days and starts billing again.
-2. Delete the VNet `lawgate-prod-webappVnet`, its subnets and the `privatelink.postgres.database.azure.com`
+1. **Delete every** Postgres Flexible Server in the resource group (no dump needed for test data) rather
+   than stopping them: a stopped server restarts automatically after 7 days and bills again. There may be
+   more than one (repo history names `lawgate-prod-webapp-server` and `lawgate-prod-db-dztku2`), so list them:
+   `az postgres flexible-server list -g project-management -o table`, then
+   `az postgres flexible-server delete -g project-management -n <name> --yes` for each. Also remove the
+   automation that stops Postgres, and anything else the portal created with the server that is now unused.
+2. Delete the pre-cutover blobs in `legal-documents` (they belong to rows that no longer exist). Use the
+   cutover start time so new uploads are kept:
+   `az storage blob delete-batch --account-name <storage> -s legal-documents --if-unmodified-since <cutover UTC time> --auth-mode login`.
+3. Delete the VNet `lawgate-prod-webappVnet`, its subnets and the `privatelink.postgres.database.azure.com`
    private DNS zone, once nothing references them.
-3. Remove the obsolete Postgres modules (`database.bicep`, `vnet.bicep`) from the repo (no longer
+4. Remove the obsolete Postgres modules (`database.bicep`, `vnet.bicep`) from the repo (no longer
    referenced by `main.bicep`). Delete the Key Vault secret `DatabaseConnectionString` (it holds the
    Postgres password) and the GitHub secrets `AZURE_POSTGRES_SERVER_NAME` and `AZURE_DATABASE_CONNECTION_STRING`.
-4. Cost Management → **Budget** of e.g. $5/month with an email alert at 50%/100%.
-5. Check the free-allowance usage on the database's Overview blade weekly for the first month.
-   If it trends toward running out, lower `autoPauseDelay`, or look for anything waking the DB.
-6. Update docs: [README.md](../../README.md),
+5. Cost Management → **Budget** of e.g. $5/month with an email alert at 50%/100%.
+6. Check the free-allowance usage on the database's Overview blade weekly for the first month.
+   The free offer's auto-pause delay is fixed at 15 min, so if usage trends toward running out, find what
+   wakes the DB (the `DocumentCleanupService` interval, external uptime probes or anything else calling
+   DB-backed endpoints) and, if needed, lower the database's max vCores (`maxVCores` in
+   `sql-database.bicep`).
+7. Update the remaining docs (the README quick start and dev setup docs were updated in Phase 2): [README.md](../../README.md),
    [docs/architecture/database.md](../architecture/database.md),
    [docs/architecture/architecture.md](../architecture/architecture.md),
    [docs/ai-context/database.md](../ai-context/database.md),
@@ -265,8 +338,10 @@ nothing to copy back.
 ## Known trade-offs after migration
 
 - **Cold starts:** after about 20 min idle, the first request waits for .NET to start (about 5–15 s).
-  If the DB has also paused, add up to about 60 s. The widened retry policy keeps this from failing;
-  it's just slow.
+  If the DB has also paused, add up to about 60 s. The widened retry policy keeps the API from failing,
+  and the frontend's 90 s request timeout keeps the browser waiting rather than showing an error, so it's
+  just slow. With PR #52, the email-verification page also offers "Try again" instead of calling the link invalid
+  when the server doesn't answer in time.
 - **If the free allowance runs out:** the DB pauses until the 1st of the month, so startup migration
   fails and the API is down until then. The budget alert and weekly check (Phase 4) are the early warning.
 - **F1 quotas:** 60 CPU-min/day, 1 GB RAM and limited outbound bandwidth. Serve document downloads as

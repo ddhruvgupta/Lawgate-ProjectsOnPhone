@@ -1,7 +1,7 @@
 # Lawgate — Legal Document Management System
 
 A multi-tenant SaaS application for Indian law firms to manage legal cases, contracts, and documents.  
-Built with React, .NET Clean Architecture, PostgreSQL, and Azure.
+Built with React, .NET Clean Architecture, SQL Server (Azure SQL), and Azure.
 
 ---
 
@@ -17,7 +17,7 @@ Built with React, .NET Clean Architecture, PostgreSQL, and Azure.
 | **API Controllers** | Auth, Company, Project, User, Document (tenant-scoped) |
 | **Azure Blob Storage** | AzureBlobStorageService with SAS token generation |
 | **Frontend Shell** | React + Vite + Tailwind, Login/Register/Dashboard pages, Auth context |
-| **Database** | PostgreSQL via Docker, schema migrations, recreate script |
+| **Database** | SQL Server via Docker (Azure SQL in production), schema migrations, recreate script |
 
 ### 🔨 Currently Working On (Phase 4 → 5)
 1. **Install missing frontend packages** — `react-hook-form`, `zod`, `@tanstack/react-query`, `@headlessui/react`, `@heroicons/react`, `clsx`
@@ -42,7 +42,7 @@ Built with React, .NET Clean Architecture, PostgreSQL, and Azure.
 │   ├── LegalDocSystem.Application/  # Services, DTOs, interfaces
 │   ├── LegalDocSystem.Domain/       # Entities, enums, value objects
 │   └── LegalDocSystem.Infrastructure/ # EF Core, Azure, background jobs
-├── database/          # PostgreSQL init scripts & recreate tooling
+├── database/          # Local database recreate tooling
 ├── docker/            # Container configs
 └── docs/              # Project-wide documentation
 ```
@@ -56,8 +56,8 @@ Built with React, .NET Clean Architecture, PostgreSQL, and Azure.
 
 ### Getting Up and Running
 ```powershell
-# 1. Start PostgreSQL (via Docker)
-docker-compose up -d postgres
+# 1. Start SQL Server (via Docker; needs about 2 GB RAM, healthy after 20-30 s)
+docker-compose up -d sqlserver
 
 # 2. Backend
 cd backend
@@ -89,9 +89,9 @@ After running the recreate script:
 |-------|------|
 | Frontend | React 19, Vite, Tailwind CSS v4, TypeScript, React Router v7, Axios |
 | Backend | .NET 10, Entity Framework Core, JWT Auth, Swagger, Serilog |
-| Database | PostgreSQL 16 |
+| Database | SQL Server 2022 (local) / Azure SQL Database serverless, free offer (production) |
 | Storage | Azure Blob Storage |
-| Deployment | Azure App Service + Azure Database for PostgreSQL |
+| Deployment | Azure App Service (F1) + Azure SQL Database |
 | DevOps | Docker Compose, GitHub Actions (planned) |
 
 ## Documentation

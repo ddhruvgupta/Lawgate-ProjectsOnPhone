@@ -119,7 +119,7 @@ cd database
 ```
 
 This script:
-1. ✅ Checks PostgreSQL is running (starts Docker if needed)
+1. ✅ Checks SQL Server is running (starts Docker if needed)
 2. ✅ Drops existing database
 3. ✅ Creates fresh database
 4. ✅ Applies ALL migrations from `backend/Migrations/`
@@ -132,7 +132,7 @@ This script:
 
 ### First Time Setup (After 1 Year)
 ```powershell
-# 1. Start Docker (for PostgreSQL)
+# 1. Start Docker (for SQL Server)
 docker-compose up -d
 
 # 2. Recreate database
@@ -321,7 +321,7 @@ cd database
 
 # 5. Start backend
 cd ../backend
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Database=lawgate_db;Username=lawgate_user;Password=lawgate_dev_password_change_in_production"
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost,1433;Database=lawgate_db;User Id=sa;Password=Lawgate_Dev_Passw0rd!;TrustServerCertificate=True"
 dotnet user-secrets set "Jwt:Key" "your-super-secret-jwt-key-min-32-chars"
 dotnet run
 

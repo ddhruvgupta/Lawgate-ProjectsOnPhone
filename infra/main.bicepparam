@@ -33,10 +33,14 @@ param jwtSecretKey = ''            // REQUIRED — set via CLI or deploy.ps1
 // ===========================================================================
 // Azure SQL — Microsoft Entra admin (Entra-only auth; there is no SQL password)
 //
-// Left empty here: deploy.ps1 fills them with the signed-in Azure CLI user, or
-// with -SqlEntraAdminLogin / -SqlEntraAdminObjectId if given. To pin a stable
-// admin (recommended: an Entra group), pass the group's name and object ID
-// and set sqlEntraAdminPrincipalType = 'Group'.
+// Left empty here, and deploy.ps1 always overrides them, so values typed here are
+// ignored when using the script. deploy.ps1 uses -SqlEntraAdminLogin /
+// -SqlEntraAdminObjectId if given, else the existing SQL server's current admin,
+// else the signed-in Azure CLI user. Recommended: an Entra group
+// (-SqlEntraAdminPrincipalType Group).
+//
+// The admin is applied only when the server is CREATED. To change it later:
+//   az sql server ad-admin update -g <rg> -s <server> --display-name <name> --object-id <oid>
 // ===========================================================================
 
 param sqlEntraAdminLogin = ''      // REQUIRED — set via CLI or deploy.ps1

@@ -81,7 +81,7 @@ Write-Host ""
 
 # Step 4: Test database connection
 Write-Host "[Step 4/6] Testing database connection..." -ForegroundColor Yellow
-$dbTest = docker exec lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "Lawgate_Dev_Passw0rd!" -Q "SELECT @@VERSION" -h -1 2>&1
+$dbTest = docker exec lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -I -S localhost -U sa -P "Lawgate_Dev_Passw0rd!" -Q "SELECT @@VERSION" -h -1 2>&1
 if ($LASTEXITCODE -eq 0) {
     Write-Host "✅ Database connection successful!" -ForegroundColor Green
     Write-Host "Database version:" -ForegroundColor Gray
@@ -163,7 +163,7 @@ Write-Host "  Remove all services:      docker-compose down" -ForegroundColor Wh
 Write-Host "  Remove with volumes:      docker-compose down -v" -ForegroundColor White
 Write-Host ""
 Write-Host "Database Commands:" -ForegroundColor Cyan
-Write-Host "  Connect to database:      docker exec -it lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Lawgate_Dev_Passw0rd!' -d lawgate_db" -ForegroundColor White
+Write-Host "  Connect to database:      docker exec -it lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -I -S localhost -U sa -P 'Lawgate_Dev_Passw0rd!' -d lawgate_db" -ForegroundColor White
 Write-Host "  View database logs:       docker logs lawgate-sqlserver" -ForegroundColor White
 Write-Host ""
 Write-Host "Next Steps:" -ForegroundColor Yellow

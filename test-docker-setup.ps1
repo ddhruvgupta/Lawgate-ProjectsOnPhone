@@ -76,7 +76,7 @@ Write-Host ""
 
 # Step 4: Test database connection
 Write-Host "[Step 4/5] Testing database connection..." -ForegroundColor Yellow
-$dbTest = docker exec lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "Lawgate_Dev_Passw0rd!" -Q "SELECT @@VERSION" -h -1 2>&1
+$dbTest = docker exec lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -I -S localhost -U sa -P "Lawgate_Dev_Passw0rd!" -Q "SELECT @@VERSION" -h -1 2>&1
 if ($LASTEXITCODE -eq 0) {
     Write-Host "SUCCESS: Database connection works!" -ForegroundColor Green
 }
@@ -113,7 +113,7 @@ Write-Host "  Stop database:       docker-compose stop sqlserver" -ForegroundCol
 Write-Host "  Start database:      docker-compose start sqlserver" -ForegroundColor White
 Write-Host "  Remove all:          docker-compose down -v" -ForegroundColor White
 Write-Host ""
-Write-Host "  Connect to DB:       docker exec -it lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P 'Lawgate_Dev_Passw0rd!' -d lawgate_db" -ForegroundColor White
+Write-Host "  Connect to DB:       docker exec -it lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -I -S localhost -U sa -P 'Lawgate_Dev_Passw0rd!' -d lawgate_db" -ForegroundColor White
 Write-Host ""
 Write-Host "Next Steps:" -ForegroundColor Yellow
 Write-Host "  1. Initialize backend:  cd backend && dotnet new webapi -n LegalDocSystem.API" -ForegroundColor White
