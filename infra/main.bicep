@@ -20,22 +20,25 @@ param appName string = 'lawgate'
 @allowed(['dev', 'staging', 'prod'])
 param environment string = 'prod'
 
-@description('PostgreSQL administrator password')
-@secure()
-param postgresAdminPassword string
-
 @description('JWT signing secret key — minimum 32 characters, generated from a CSPRNG')
 @secure()
 param jwtSecretKey string
 
-@description('Existing PostgreSQL flexible server name — set to empty string to create a new one')
-param existingDbServerName string = ''
+// No length decorators here: main.bicepparam assigns '' placeholders that
+// deploy.ps1 overrides. modules/sql-database.bicep validates the real values.
+@description('Microsoft Entra admin of the SQL server — user UPN or group display name. deploy.ps1 defaults it to the signed-in user.')
+param sqlEntraAdminLogin string
 
-@description('PostgreSQL administrator login username for the existing server')
-param dbAdminLogin string = 'lawgate_admin'
+@description('Object ID of the SQL server Microsoft Entra admin (user or group)')
+param sqlEntraAdminObjectId string
 
-@description('Existing VNet name — set to reuse a pre-existing VNet and its subnets instead of creating a new one')
-param existingVnetName string = ''
+@description('Whether the SQL Entra admin is a single user or a group')
+@allowed(['User', 'Group'])
+param sqlEntraAdminPrincipalType string = 'User'
+
+@description('App Service plan SKU — F1 (free) or a Basic SKU. Going back to B1 is a one-line change.')
+@allowed(['F1', 'B1', 'B2', 'B3'])
+param appServiceSkuName string = 'F1'
 
 @description('Azure External ID external tenant ID — populate after running scripts/setup-external-id.ps1')
 param externalIdTenantId string = ''
@@ -87,63 +90,28 @@ module storage 'modules/storage.bicep' = {
   }
 }
 
-// --- VNet (no dependencies) -------------------------------------------------
-// Provisions the VNet first so the postgres-subnet and private DNS zone IDs
-// are available before the database module runs.
+// --- SQL Database (no dependencies) ------------------------------------------
+// Azure SQL free offer, Entra-only auth, public endpoint. The App Service
+// identity's database user is created by scripts/deploy.ps1 after this runs.
 
-module vnet 'modules/vnet.bicep' = {
-  name: 'vnet'
+var sqlDatabaseName = 'lawgate_db'
+
+module sqlDatabase 'modules/sql-database.bicep' = {
+  name: 'sqlDatabase'
   params: {
     location: location
-    vnetName: '${namePrefix}-vnet'
-    existingVnetName: existingVnetName
+    serverName: '${namePrefix}-sql-${take(suffix, 6)}'
+    databaseName: sqlDatabaseName
+    entraAdminLogin: sqlEntraAdminLogin
+    entraAdminObjectId: sqlEntraAdminObjectId
+    entraAdminPrincipalType: sqlEntraAdminPrincipalType
   }
 }
 
-// --- Database (depends on: vnet) --------------------------------------------
-// If an existing server name is supplied, reference it; otherwise create a new
-// VNet-injected server via the database module.
-
-var useExistingDb = existingDbServerName != ''
-
-// NOTE: The existing-server path assumes the server uses private access (VNet injection).
-// This template does not create or manage firewall rules for existing servers.
-// If the existing server uses public network access, ensure an AllowAzureServices (or
-// equivalent IP-based) firewall rule is in place separately before deploying.
-resource existingDbServer 'Microsoft.DBforPostgreSQL/flexibleServers@2023-12-01-preview' existing = if (useExistingDb) {
-  name: useExistingDb ? existingDbServerName : 'placeholder'
-}
-
-// Ensure the application database exists on the existing server
-resource existingAppDb 'Microsoft.DBforPostgreSQL/flexibleServers/databases@2023-12-01-preview' = if (useExistingDb) {
-  parent: existingDbServer
-  name: 'lawgate_db'
-  properties: {
-    charset: 'UTF8'
-    collation: 'en_US.utf8'
-  }
-}
-
-var newDbServerName = '${namePrefix}-db-${take(suffix, 6)}'
-
-module database 'modules/database.bicep' = if (!useExistingDb) {
-  name: 'database'
-  params: {
-    location: location
-    serverName: newDbServerName
-    administratorLogin: dbAdminLogin
-    administratorLoginPassword: postgresAdminPassword
-    databaseName: 'lawgate_db'
-    // VNet injection — server has no public endpoint; all traffic via private IP
-    delegatedSubnetResourceId: vnet.outputs.postgresSubnetId
-    privateDnsZoneArmResourceId: vnet.outputs.privateDnsZoneId
-  }
-}
-
-// FQDN computed directly from server name — avoids accessing conditional module output (BCP318)
-var dbServerFqdn = useExistingDb
-  ? '${existingDbServerName}.postgres.database.azure.com'
-  : '${newDbServerName}.postgres.database.azure.com'
+// Not a secret: there's no password. The app authenticates with its
+// system-assigned managed identity. Connect Timeout=60 covers a serverless
+// resume from auto-pause.
+var databaseConnectionString = 'Server=tcp:${sqlDatabase.outputs.serverFqdn},1433;Database=${sqlDatabaseName};Authentication=Active Directory Managed Identity;Encrypt=True;TrustServerCertificate=False;Connect Timeout=60'
 
 // --- Static Web App (no dependencies) ----------------------------------------
 
@@ -155,7 +123,7 @@ module staticWebApp 'modules/static-web-app.bicep' = {
   }
 }
 
-// --- App Service (depends on: monitoring, staticWebApp) ----------------------
+// --- App Service (depends on: monitoring, staticWebApp, sqlDatabase) ---------
 // Key Vault URI is pre-computed so it can be passed here without waiting for
 // the Key Vault module. RBAC on the vault is set up in the keyvault module.
 
@@ -164,6 +132,7 @@ module appService 'modules/app-service.bicep' = {
   params: {
     location: location
     appServicePlanName: '${namePrefix}-plan'
+    skuName: appServiceSkuName
     webAppName: '${namePrefix}-api-${take(suffix, 6)}'
     appInsightsConnectionString: monitoring.outputs.appInsightsConnectionString
     keyVaultUri: keyVaultUri
@@ -171,9 +140,7 @@ module appService 'modules/app-service.bicep' = {
     frontendBaseUrl: 'https://${staticWebApp.outputs.defaultHostname}'
     externalIdTenantId: externalIdTenantId
     externalIdAudience: externalIdApiClientId
-    // VNet integration — outbound traffic from the App Service routes through
-    // this delegated subnet, enabling it to reach the PostgreSQL private endpoint
-    subnetId: vnet.outputs.appServiceSubnetId
+    databaseConnectionString: databaseConnectionString
   }
 }
 
@@ -204,7 +171,7 @@ resource existingManagedDomain 'Microsoft.Communication/emailServices/domains@20
 //   }
 // }
 
-// --- Key Vault (depends on: database, storage, appService, communication) ----
+// --- Key Vault (depends on: storage, appService, communication) --------------
 // Deployed last so it has the App Service principal ID for RBAC assignment
 // and can call listKeys() on the storage account
 
@@ -213,7 +180,6 @@ module keyvault 'modules/keyvault.bicep' = {
   params: {
     location: location
     keyVaultName: keyVaultName
-    databaseConnectionString: 'Host=${dbServerFqdn};Database=lawgate_db;Username=${dbAdminLogin};Password=${postgresAdminPassword};SslMode=Require;TrustServerCertificate=false'
     jwtSecretKey: jwtSecretKey
     storageAccountName: storage.outputs.storageAccountName
     appServicePrincipalId: appService.outputs.principalId
@@ -235,8 +201,17 @@ output frontendUrl string = 'https://${staticWebApp.outputs.defaultHostname}'
 @description('Key Vault name (for referencing secrets post-deployment)')
 output keyVaultName string = keyVaultName
 
-@description('PostgreSQL server fully qualified domain name')
-output databaseServerFqdn string = dbServerFqdn
+@description('Azure SQL logical server fully qualified domain name')
+output databaseServerFqdn string = sqlDatabase.outputs.serverFqdn
+
+@description('Azure SQL logical server name')
+output databaseServerName string = sqlDatabase.outputs.serverName
+
+@description('Azure SQL database name')
+output databaseName string = sqlDatabase.outputs.databaseName
+
+@description('Web App name — its managed identity is the SQL database user')
+output webAppName string = appService.outputs.webAppName
 
 @description('Storage account name')
 output storageAccountName string = storage.outputs.storageAccountName

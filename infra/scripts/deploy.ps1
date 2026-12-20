@@ -9,13 +9,13 @@
       2. Login and select subscription
       3. Create resource group
       4. Deploy Bicep (prompts for secure params if not supplied)
-      5. Add local IP to PostgreSQL firewall for migrations
-      6. Run EF Core migrations against Azure PostgreSQL
-      7. Zip-deploy the .NET backend
-      8. Build and upload the React frontend
-      9. Print summary
+      5. Ensure the App Service managed identity is a user in the Azure SQL
+         database (idempotent; opens a temporary firewall rule for this machine)
+      6. Zip-deploy the .NET backend (EF Core migrations run at app startup)
+      7. Build and upload the React frontend
+      8. Print summary
 
-    Run setup-external-id.ps1 SEPARATELY after step 9, then re-run this
+    Run setup-external-id.ps1 SEPARATELY after step 8, then re-run this
     script (or just re-deploy Bicep) to update the ExternalId app settings.
 
 .PARAMETER ResourceGroup
@@ -27,17 +27,26 @@
 .PARAMETER Subscription
     Azure Subscription ID or name. If omitted, the current default is used.
 
-.PARAMETER PostgresPassword
-    PostgreSQL admin password. Prompted securely if not supplied.
-
 .PARAMETER JwtSecret
     JWT signing secret (min 32 chars). Prompted securely if not supplied.
+
+.PARAMETER SqlEntraAdminLogin
+    Display name (user UPN or group name) of the Azure SQL server's Microsoft
+    Entra admin. Defaults to the signed-in Azure CLI user.
+
+.PARAMETER SqlEntraAdminObjectId
+    Object ID of the Azure SQL Entra admin. Defaults to the signed-in user.
+    Give both admin parameters, or neither.
+
+.PARAMETER SqlEntraAdminPrincipalType
+    'User' (default) or 'Group'. Use 'Group' when the admin parameters name a group.
 
 .PARAMETER SkipBicep
     Skip Bicep deployment (use when only redeploying the application code).
 
-.PARAMETER SkipMigrations
-    Skip EF Core migrations (use when database schema is already current).
+.PARAMETER SkipDbUser
+    Skip creating the App Service identity's database user (use when it
+    already exists, e.g. on every deploy after the first).
 
 .PARAMETER SkipBackend
     Skip backend zip-deploy.
@@ -49,7 +58,7 @@
     .\deploy.ps1 -ResourceGroup lawgate-rg -Location centralindia
 
 .EXAMPLE
-    .\deploy.ps1 -ResourceGroup lawgate-rg -Location centralindia -SkipBicep -SkipMigrations
+    .\deploy.ps1 -ResourceGroup lawgate-rg -Location centralindia -SkipBicep -SkipDbUser
 #>
 
 [CmdletBinding()]
@@ -63,29 +72,27 @@ param(
 
     [string] $Subscription = '',
 
-    [string] $PostgresPassword = '',
     [string] $JwtSecret = '',
 
-    # PostgreSQL admin login — defaults to reading from the server if not supplied.
-    # Required when the server admin differs from 'lawgate_admin' (e.g. existing servers).
-    [string] $PostgresAdminLogin = '',
+    # Azure SQL Microsoft Entra admin — defaults to the signed-in Azure CLI user.
+    # Pin a group here (with -SqlEntraAdminPrincipalType Group) so the admin doesn't
+    # change depending on who runs the script.
+    [string] $SqlEntraAdminLogin = '',
+    [string] $SqlEntraAdminObjectId = '',
+    [ValidateSet('User', 'Group')]
+    [string] $SqlEntraAdminPrincipalType = 'User',
 
     # Explicit Static Web App name - avoids non-deterministic list queries when
     # multiple SWAs exist in the resource group. Defaults to the Bicep naming
     # convention: "${appName}-${environment}-frontend" (e.g. lawgate-prod-frontend).
     [string] $StaticWebAppName = '',
 
-    # Explicit PostgreSQL Flexible Server name — avoids picking an arbitrary server when
-    # multiple exist in the resource group. Required when the resource group contains
-    # more than one Flexible Server.
-    [string] $PostgresServerName = '',
-
     # Explicit Key Vault name — avoids ambiguity when the resource group contains more
     # than one vault. If omitted, the script filters by the 'lg-kv-*' naming convention.
     [string] $KeyVaultName = '',
 
     [switch] $SkipBicep,
-    [switch] $SkipMigrations,
+    [switch] $SkipDbUser,
     [switch] $SkipBackend,
     [switch] $SkipFrontend
 )
@@ -167,6 +174,50 @@ function Read-SecretFromKeyVault([string]$rg, [string]$secretName, [string]$keyV
     return $null
 }
 
+# Run one T-SQL batch against Azure SQL as the signed-in Azure CLI user (Entra auth).
+# Uses the SqlClient that ships with Windows PowerShell 5.1 and PowerShell 7, with an
+# access token from az CLI, so no sqlcmd / go-sqlcmd install is needed.
+# Retries cover firewall-rule propagation and a serverless resume from auto-pause.
+function Invoke-SqlAsEntraUser([string]$serverFqdn, [string]$database, [string]$query, [hashtable]$parameters = @{}) {
+    $token = az account get-access-token --resource 'https://database.windows.net/' --query accessToken -o tsv
+    if (-not $token) { throw "Could not get an Azure SQL access token from az CLI. Run 'az login' and retry." }
+
+    $maxAttempts = 6
+    for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
+        $conn = New-Object System.Data.SqlClient.SqlConnection
+        $conn.ConnectionString = "Server=tcp:$serverFqdn,1433;Database=$database;Encrypt=True;TrustServerCertificate=False;Connect Timeout=60"
+        $conn.AccessToken = $token
+        try {
+            $conn.Open()
+            $cmd = $conn.CreateCommand()
+            $cmd.CommandText = $query
+            $cmd.CommandTimeout = 120
+            foreach ($key in $parameters.Keys) {
+                [void]$cmd.Parameters.AddWithValue($key, $parameters[$key])
+            }
+            [void]$cmd.ExecuteNonQuery()
+            return
+        } catch {
+            if ($attempt -eq $maxAttempts) { throw }
+            Write-Host "  Attempt $attempt failed ($($_.Exception.Message.Split([Environment]::NewLine)[0])) - retrying in 20s..." -ForegroundColor DarkYellow
+            Start-Sleep -Seconds 20
+        } finally {
+            $conn.Dispose()
+        }
+    }
+}
+
+# Outputs filled by step 4 (or read back from the last deployment with -SkipBicep).
+# Initialised here because Set-StrictMode rejects reads of unset variables.
+$script:ApiUrl             = $null
+$script:FrontendUrl        = $null
+$script:DbServerFqdn       = $null
+$script:DbServerName       = $null
+$script:DatabaseName       = $null
+$script:WebAppName         = $null
+$script:StorageAccountName = $null
+$script:StaticWebAppToken  = $null
+
 # ---------------------------------------------------------------------------
 # Step 1 - Prerequisites
 # ---------------------------------------------------------------------------
@@ -235,22 +286,23 @@ if (-not $rgExists) {
 if (-not $SkipBicep) {
     Write-Step 4 "Bicep infrastructure deployment"
 
-    # Resolve secure params: CLI flag > Key Vault > interactive prompt.
-    # On re-runs both values already exist in Key Vault so no prompt appears.
-    if (-not $PostgresPassword) {
-        Write-Host "  Looking up PostgreSQL password from Key Vault..."
-        $dbConnStr = Read-SecretFromKeyVault $ResourceGroup 'DatabaseConnectionString' $KeyVaultName
-        if ($dbConnStr) {
-            # Parse Password=... from the Npgsql connection string
-            $PostgresPassword = ([regex]'(?i)Password=([^;]+)').Match($dbConnStr).Groups[1].Value
-        }
-        if (-not $PostgresPassword) {
-            $pgSecure = Read-Host "  Enter PostgreSQL admin password" -AsSecureString
-            $PostgresPassword = Get-SecureStringPlainText $pgSecure
-        } else {
-            Write-Host "  PostgreSQL password read from Key Vault" -ForegroundColor DarkGray
-        }
+    # Azure SQL Entra admin: explicit params win; otherwise the signed-in az CLI user.
+    if ([string]::IsNullOrEmpty($SqlEntraAdminLogin) -ne [string]::IsNullOrEmpty($SqlEntraAdminObjectId)) {
+        throw "Pass both -SqlEntraAdminLogin and -SqlEntraAdminObjectId, or neither."
     }
+    if (-not $SqlEntraAdminObjectId) {
+        if ($SqlEntraAdminPrincipalType -ne 'User') {
+            throw "-SqlEntraAdminPrincipalType Group needs -SqlEntraAdminLogin and -SqlEntraAdminObjectId."
+        }
+        $me = az ad signed-in-user show --query '{id:id, upn:userPrincipalName}' -o json | ConvertFrom-Json
+        if (-not $me) { throw "Could not read the signed-in user. Pass -SqlEntraAdminLogin and -SqlEntraAdminObjectId explicitly." }
+        $SqlEntraAdminLogin    = $me.upn
+        $SqlEntraAdminObjectId = $me.id
+    }
+    Write-Host "  Azure SQL Entra admin: $SqlEntraAdminLogin ($SqlEntraAdminPrincipalType)" -ForegroundColor DarkGray
+
+    # Resolve secure params: CLI flag > Key Vault > interactive prompt.
+    # On re-runs the value already exists in Key Vault so no prompt appears.
     if (-not $JwtSecret) {
         Write-Host "  Looking up JWT secret from Key Vault..."
         $JwtSecret = Read-SecretFromKeyVault $ResourceGroup 'JwtSecretKey' $KeyVaultName
@@ -274,8 +326,10 @@ if (-not $SkipBicep) {
         --resource-group $ResourceGroup `
         --template-file $bicepMain `
         --parameters $bicepParams `
-        --parameters postgresAdminPassword=$PostgresPassword `
         --parameters jwtSecretKey=$JwtSecret `
+        --parameters sqlEntraAdminLogin=$SqlEntraAdminLogin `
+        --parameters sqlEntraAdminObjectId=$SqlEntraAdminObjectId `
+        --parameters sqlEntraAdminPrincipalType=$SqlEntraAdminPrincipalType `
         --no-pretty-print 2>&1 | Where-Object { $_ -notmatch '^WARNING' } | Select-Object -Last 30
     $ErrorActionPreference = $savedEAP2
 
@@ -287,14 +341,19 @@ if (-not $SkipBicep) {
         --resource-group $ResourceGroup `
         --template-file $bicepMain `
         --parameters $bicepParams `
-        --parameters postgresAdminPassword=$PostgresPassword `
         --parameters jwtSecretKey=$JwtSecret `
+        --parameters sqlEntraAdminLogin=$SqlEntraAdminLogin `
+        --parameters sqlEntraAdminObjectId=$SqlEntraAdminObjectId `
+        --parameters sqlEntraAdminPrincipalType=$SqlEntraAdminPrincipalType `
         --query 'properties.outputs' `
         --output json | ConvertFrom-Json
 
     $script:ApiUrl               = $deployOutput.apiUrl.value
     $script:FrontendUrl          = $deployOutput.frontendUrl.value
     $script:DbServerFqdn         = $deployOutput.databaseServerFqdn.value
+    $script:DbServerName         = $deployOutput.databaseServerName.value
+    $script:DatabaseName         = $deployOutput.databaseName.value
+    $script:WebAppName           = $deployOutput.webAppName.value
     $script:StorageAccountName   = $deployOutput.storageAccountName.value
 
     # Retrieve the SWA deployment token securely (intentionally not in Bicep outputs)
@@ -307,7 +366,7 @@ if (-not $SkipBicep) {
     Write-Host "    Frontend   : $($script:FrontendUrl)"
     Write-Host "    DB Server  : $($script:DbServerFqdn)"
 } else {
-    Write-Step 4 "Skipping Bicep deployment (--SkipBicep)"
+    Write-Step 4 "Skipping Bicep deployment (-SkipBicep)"
     # Attempt to read outputs from a prior deployment
     Write-Host "  Fetching outputs from last deployment..."
     $deployOutput = az deployment group show `
@@ -320,6 +379,10 @@ if (-not $SkipBicep) {
         $script:ApiUrl            = $deployOutput.apiUrl.value
         $script:FrontendUrl       = $deployOutput.frontendUrl.value
         $script:DbServerFqdn      = $deployOutput.databaseServerFqdn.value
+        # Outputs added with the Azure SQL migration; absent from older deployments.
+        $script:DbServerName      = if ($deployOutput.PSObject.Properties['databaseServerName']) { $deployOutput.databaseServerName.value } else { $null }
+        $script:DatabaseName      = if ($deployOutput.PSObject.Properties['databaseName'])       { $deployOutput.databaseName.value }       else { $null }
+        $script:WebAppName        = if ($deployOutput.PSObject.Properties['webAppName'])         { $deployOutput.webAppName.value }         else { $null }
         $script:StorageAccountName= $deployOutput.storageAccountName.value
         # Retrieve the SWA deployment token securely (intentionally not in Bicep outputs)
         $swaName = Resolve-SwaName $ResourceGroup $StaticWebAppName
@@ -332,142 +395,73 @@ if (-not $SkipBicep) {
 }
 
 # ---------------------------------------------------------------------------
-# Step 5 - Add local IP to PostgreSQL firewall for migrations
+# Step 5 - Ensure the App Service managed identity is a database user
 # ---------------------------------------------------------------------------
+# Bicep can't run T-SQL, so the contained user for the web app's system-assigned
+# identity is created here, as the signed-in Entra user (the server's Entra admin,
+# or a member of the admin group). Idempotent: safe to re-run on every deploy.
+# Schema migrations are NOT run here; the app applies them at startup.
+#
+# db_owner is needed because startup migrations run DDL. To tighten later, run
+# migrations as a separate identity and give the app db_datareader/db_datawriter.
+#
+# If the web app is ever deleted and recreated, its identity gets a new object ID:
+# DROP USER the old one first, then re-run this step.
 
-if (-not $SkipMigrations) {
-    # Detect whether the PostgreSQL server uses VNet injection (private access).
-    # VNet-injected servers have no public DNS entry — the FQDN only resolves
-    # inside the VNet. Migrations run automatically on App Service startup instead.
-    $pgServer = if ($PostgresServerName) {
-        $PostgresServerName
-    } else {
-        $name = az postgres flexible-server list `
-            --resource-group $ResourceGroup `
-            --query '[0].name' -o tsv 2>$null
+if (-not $SkipDbUser) {
+    Write-Step 5 "Ensuring the App Service identity is an Azure SQL database user"
 
-        if ([string]::IsNullOrWhiteSpace($name)) {
-            throw "No Azure Database for PostgreSQL Flexible Server was found in resource group '$ResourceGroup'. Cannot continue with firewall configuration or migrations."
-        }
-
-        # Warn when multiple servers exist — the first was chosen non-deterministically.
-        $serverCount = @(az postgres flexible-server list --resource-group $ResourceGroup --query '[].name' -o tsv 2>$null).Count
-        if ($serverCount -gt 1) {
-            Write-Warning "Multiple PostgreSQL Flexible Servers found in '$ResourceGroup'. Using '$name'. Pass -PostgresServerName to select explicitly."
-        }
-        $name
+    if (-not $script:DbServerName -or -not $script:DbServerFqdn -or -not $script:DatabaseName -or -not $script:WebAppName) {
+        throw "Database server, database or web app name unknown (no Azure SQL outputs from the last Bicep deployment). Run without -SkipBicep first, or pass -SkipDbUser."
     }
 
-    $isVnetInjected = $false
-    if ($pgServer) {
-        $delegatedSubnet = az postgres flexible-server show `
-            --name $pgServer --resource-group $ResourceGroup `
-            --query 'network.delegatedSubnetResourceId' -o tsv 2>$null
-        $isVnetInjected = -not [string]::IsNullOrEmpty($delegatedSubnet)
-    }
-
-    if ($isVnetInjected) {
-        Write-Step "5+6" "Skipping local migrations — VNet-injected server"
-        Write-Host "  Server '$pgServer' uses private access (VNet injection)." -ForegroundColor DarkYellow
-        Write-Host "  Its FQDN has no public DNS entry and cannot be reached from this machine." -ForegroundColor DarkYellow
-        Write-Host "  Migrations will be applied automatically on App Service startup via Program.cs." -ForegroundColor DarkYellow
-    } else {
-        Write-Step 5 "Opening PostgreSQL firewall for local migrations"
-
-        $myIp = (Invoke-RestMethod 'https://api.ipify.org?format=json').ip
-        Write-Host "  Local IP: $myIp"
-
-        # $pgServer already resolved above
-
-    # Ensure the server is started (it may be stopped)
-    $pgState = az postgres flexible-server show --name $pgServer --resource-group $ResourceGroup --query 'state' -o tsv 2>$null
-    if ($pgState -eq 'Stopped') {
-        Write-Host "  Starting PostgreSQL server..."
-        $savedEAP3 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        az postgres flexible-server start --name $pgServer --resource-group $ResourceGroup 2>&1 | Out-Null
-        $ErrorActionPreference = $savedEAP3
-        Start-Sleep -Seconds 30
-    }
-
-    # Enable public access if needed (private-access servers reject firewall rules)
-    $netType = az postgres flexible-server show --name $pgServer --resource-group $ResourceGroup --query 'network.publicNetworkAccess' -o tsv 2>$null
-    if ($netType -ne 'Enabled') {
-        Write-Host "  Enabling public network access on server for migrations..."
-        $savedEAP3 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        az postgres flexible-server update --name $pgServer --resource-group $ResourceGroup --public-access enabled 2>&1 | Out-Null
-        $ErrorActionPreference = $savedEAP3
-        Write-Host "  Public access enabled"
-    }
-
-    $savedEAP3 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $firewallRuleName = "LocalMigrations-$(Get-Date -Format 'yyyyMMddHHmm')"
-    az postgres flexible-server firewall-rule create `
+    $myIp = (Invoke-RestMethod 'https://api.ipify.org?format=json').ip
+    $firewallRuleName = "DeployScript-$(Get-Date -Format 'yyyyMMddHHmmss')"
+    Write-Host "  Adding temporary firewall rule for $myIp..."
+    az sql server firewall-rule create `
         --resource-group $ResourceGroup `
-        --name $pgServer `
-        --rule-name $firewallRuleName `
+        --server $script:DbServerName `
+        --name $firewallRuleName `
         --start-ip-address $myIp `
-        --end-ip-address $myIp 2>&1 | Out-Null
-    $ErrorActionPreference = $savedEAP3
-    Write-Host "  Firewall rule added for $myIp -> $pgServer"
+        --end-ip-address $myIp | Out-Null
 
-    # ---------------------------------------------------------------------------
-    # Step 6 - EF Core migrations
-    # ---------------------------------------------------------------------------
-
-    Write-Step 6 "Running EF Core migrations"
-
-    $dbPassword = if ($PostgresPassword) { $PostgresPassword } else {
-        $pgSecure = Read-Host "  Enter PostgreSQL admin password for migrations" -AsSecureString
-        Get-SecureStringPlainText $pgSecure
-    }
-
-    # Resolve admin login: prefer explicitly-set DbAdminLogin param, fall back to server config
-    $resolvedAdminLogin = if ($PostgresAdminLogin) { $PostgresAdminLogin } else {
-        az postgres flexible-server show --name $pgServer --resource-group $ResourceGroup --query 'administratorLogin' -o tsv 2>$null
-    }
-
-    $migrationsConnStr = "Host=$($script:DbServerFqdn);Database=lawgate_db;Username=${resolvedAdminLogin};Password=$dbPassword;SslMode=Require;TrustServerCertificate=false"
-    $env:ConnectionStrings__DefaultConnection = $migrationsConnStr
-
-    Push-Location (Join-Path $BackendDir 'LegalDocSystem.API')
     try {
-        $savedEAP4 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-        dotnet ef database update --no-build 2>&1 | Where-Object { $_ -notmatch 'NU1902|NU1903|NU1904' }
-        $efExitCode = $LASTEXITCODE
-        $ErrorActionPreference = $savedEAP4
-        if ($efExitCode -ne 0) {
-            # No release build present - build first
-            Write-Host "  Build required before migrations..."
-            dotnet build --configuration Release --no-restore 2>&1 | Where-Object { $_ -match 'error|warning|succeeded|failed' -and $_ -notmatch 'NU190' }
-            $savedEAP4b = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            dotnet ef database update 2>&1 | Where-Object { $_ -notmatch 'NU1902|NU1903|NU1904' }
-            if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = $savedEAP4b; throw "EF migrations failed" }
-            $ErrorActionPreference = $savedEAP4b
-        }
-        Write-Host "  Migrations applied successfully" -ForegroundColor Green
+        # @name is passed as a SqlParameter; QUOTENAME guards the dynamic DDL.
+        $createUserSql = @'
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = @name)
+BEGIN
+    DECLARE @create nvarchar(max) = N'CREATE USER ' + QUOTENAME(@name) + N' FROM EXTERNAL PROVIDER;';
+    EXEC (@create);
+END;
+IF IS_ROLEMEMBER('db_owner', @name) = 0
+BEGIN
+    DECLARE @grant nvarchar(max) = N'ALTER ROLE db_owner ADD MEMBER ' + QUOTENAME(@name) + N';';
+    EXEC (@grant);
+END;
+'@
+        Write-Host "  Connecting to $($script:DbServerFqdn) (may take up to a minute if the database is paused)..."
+        Invoke-SqlAsEntraUser $script:DbServerFqdn $script:DatabaseName $createUserSql @{ '@name' = $script:WebAppName }
+        Write-Host "  Database user [$($script:WebAppName)] exists and is in db_owner" -ForegroundColor Green
     } finally {
-        Pop-Location
-        Remove-Item Env:ConnectionStrings__DefaultConnection -ErrorAction SilentlyContinue
+        $savedEAP5 = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        az sql server firewall-rule delete `
+            --resource-group $ResourceGroup `
+            --server $script:DbServerName `
+            --name $firewallRuleName 2>$null | Out-Null
+        $ErrorActionPreference = $savedEAP5
+        Write-Host "  Temporary firewall rule removed"
     }
-
-    # Remove the temporary firewall rule using the same name captured at creation.
-    az postgres flexible-server firewall-rule delete `
-        --resource-group $ResourceGroup `
-        --name $pgServer `
-        --rule-name $firewallRuleName `
-        --yes 2>$null
-    Write-Host "  Temporary firewall rule removed"
-    } # end non-VNet-injected migrations block
 } else {
-    Write-Step "5+6" "Skipping migrations (--SkipMigrations)"
+    Write-Step 5 "Skipping database user setup (-SkipDbUser)"
 }
 
 # ---------------------------------------------------------------------------
-# Step 7 - Deploy backend via zip-deploy
+# Step 6 - Deploy backend via zip-deploy
+# (EF Core migrations are applied by the app at startup, Program.cs)
 # ---------------------------------------------------------------------------
 
 if (-not $SkipBackend) {
-    Write-Step 7 "Building and deploying backend"
+    Write-Step 6 "Building and deploying backend"
 
     $publishDir = Join-Path $BackendDir 'publish'
     $zipPath    = Join-Path $BackendDir 'deploy-backend.zip'
@@ -486,9 +480,11 @@ if (-not $SkipBackend) {
         Compress-Archive -Path "$publishDir/*" -DestinationPath $zipPath
 
         Write-Host "  Deploying to App Service..."
-        $webAppName = az webapp list `
-            --resource-group $ResourceGroup `
-            --query '[0].name' -o tsv
+        $webAppName = if ($script:WebAppName) { $script:WebAppName } else {
+            az webapp list `
+                --resource-group $ResourceGroup `
+                --query '[0].name' -o tsv
+        }
         az webapp deploy `
             --resource-group $ResourceGroup `
             --name $webAppName `
@@ -502,15 +498,15 @@ if (-not $SkipBackend) {
         if (Test-Path $zipPath)    { Remove-Item $zipPath }
     }
 } else {
-    Write-Step 7 "Skipping backend deployment (--SkipBackend)"
+    Write-Step 6 "Skipping backend deployment (-SkipBackend)"
 }
 
 # ---------------------------------------------------------------------------
-# Step 8 - Build and deploy frontend
+# Step 7 - Build and deploy frontend
 # ---------------------------------------------------------------------------
 
 if (-not $SkipFrontend) {
-    Write-Step 8 "Building and uploading frontend"
+    Write-Step 7 "Building and uploading frontend"
 
     Push-Location $FrontendDir
     try {
@@ -551,7 +547,7 @@ if (-not $SkipFrontend) {
         Remove-Item Env:SWA_CLI_DEPLOYMENT_TOKEN -ErrorAction SilentlyContinue
     }
 } else {
-    Write-Step 8 "Skipping frontend deployment (--SkipFrontend)"
+    Write-Step 7 "Skipping frontend deployment (-SkipFrontend)"
 }
 
 # ---------------------------------------------------------------------------
@@ -569,7 +565,7 @@ Write-Host ""
 Write-Host "  Next steps:" -ForegroundColor Cyan
 Write-Host "  1. Run scripts/setup-external-id.ps1 if External ID is not yet configured"
 Write-Host "  2. Update main.bicepparam with externalIdTenantId + externalIdApiClientId"
-Write-Host "  3. Re-run this script with -SkipMigrations -SkipBackend -SkipFrontend to push"
+Write-Host "  3. Re-run this script with -SkipDbUser -SkipBackend -SkipFrontend to push"
 Write-Host "     the External ID app settings to the App Service"
 Write-Host "  4. Add AZURE_STATIC_WEB_APPS_API_TOKEN to GitHub repository secrets"
 Write-Host ""

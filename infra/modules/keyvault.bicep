@@ -6,10 +6,6 @@ param location string
 @maxLength(24)
 param keyVaultName string
 
-@description('PostgreSQL connection string to store as a secret')
-@secure()
-param databaseConnectionString string
-
 @description('JWT secret key (min 32 characters)')
 @secure()
 param jwtSecretKey string
@@ -85,17 +81,9 @@ resource appServiceSecretUserRole 'Microsoft.Authorization/roleAssignments@2022-
 // ---------------------------------------------------------------------------
 // Secrets
 // ---------------------------------------------------------------------------
-
-resource dbConnectionStringSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
-  parent: keyVault
-  name: 'DatabaseConnectionString'
-  properties: {
-    value: databaseConnectionString
-    attributes: {
-      enabled: true
-    }
-  }
-}
+// No database secret: the app reaches Azure SQL with its managed identity.
+// The old PostgreSQL 'DatabaseConnectionString' secret is not deleted by an
+// incremental deployment; remove it by hand after cutover (migration plan Phase 4).
 
 resource jwtSecretKeySecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' = {
   parent: keyVault

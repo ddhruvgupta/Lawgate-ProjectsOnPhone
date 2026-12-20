@@ -25,11 +25,17 @@ param externalIdTenantId string = ''
 @description('Azure External ID API app client ID — leave empty until setup-external-id.ps1 is run')
 param externalIdAudience string = ''
 
-@description('Subnet resource ID for regional VNet integration — routes App Service outbound traffic through the VNet to reach PostgreSQL via private endpoint')
-param subnetId string = ''
+@description('App Service plan SKU. F1 = Free (no Always On, no VNet integration, 60 CPU-min/day, 1 GB RAM).')
+@allowed(['F1', 'B1', 'B2', 'B3'])
+param skuName string = 'F1'
+
+@description('Database connection string. Not a secret: the app authenticates with its managed identity, so there is no password in it.')
+param databaseConnectionString string
+
+var isFreeTier = skuName == 'F1'
 
 // ---------------------------------------------------------------------------
-// App Service Plan — Linux B1 (upgrade to P1v3 for production traffic)
+// App Service Plan — Linux F1 by default (set skuName to B1 to go back)
 // ---------------------------------------------------------------------------
 
 resource appServicePlan 'Microsoft.Web/serverfarms@2024-04-01' = {
@@ -37,8 +43,8 @@ resource appServicePlan 'Microsoft.Web/serverfarms@2024-04-01' = {
   location: location
   kind: 'linux'
   sku: {
-    name: 'B1'
-    tier: 'Basic'
+    name: skuName
+    tier: isFreeTier ? 'Free' : 'Basic'
   }
   properties: {
     reserved: true // Required for Linux plans
@@ -58,23 +64,23 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
   properties: {
     serverFarmId: appServicePlan.id
     httpsOnly: true
-    // Regional VNet integration — routes all outbound traffic through the VNet
-    // so the app can reach PostgreSQL via its private endpoint without going over
-    // the public internet. Empty string disables it (local dev / first deploy).
-    virtualNetworkSubnetId: !empty(subnetId) ? subnetId : null
+    // No VNet integration: F1 doesn't support it, and the Azure SQL server is
+    // reached over its public endpoint with Entra-only (managed identity) auth.
     siteConfig: {
       linuxFxVersion: 'DOTNETCORE|10.0'
       // Explicit startup command prevents Oryx from picking the wrong DLL when
       // the publish output contains multiple .runtimeconfig.json files
       // (e.g. BuildHost-netcore from Roslyn/EF Core tooling).
       appCommandLine: 'dotnet LegalDocSystem.API.dll'
-      alwaysOn: true
+      // F1 doesn't support Always On: the app unloads after ~20 min idle and the
+      // next request pays a cold start.
+      alwaysOn: !isFreeTier
       ftpsState: 'Disabled'
       http20Enabled: true
       minTlsVersion: '1.2'
+      // /health doesn't touch the database, so these pings don't stop the
+      // serverless DB from auto-pausing. Keep it that way.
       healthCheckPath: '/health'
-      // Route ALL outbound traffic through the VNet (not just RFC 1918 addresses)
-      vnetRouteAllEnabled: !empty(subnetId)
       appSettings: [
         // Application Insights — safe to store directly (not a secret)
         {
@@ -85,10 +91,10 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
           name: 'ApplicationInsightsAgent_EXTENSION_VERSION'
           value: '~3'
         }
-        // Database connection string via Key Vault reference
+        // Database connection string — plain value, no secret (managed identity auth)
         {
           name: 'ConnectionStrings__DefaultConnection'
-          value: '@Microsoft.KeyVault(SecretUri=${keyVaultUri}secrets/DatabaseConnectionString/)'
+          value: databaseConnectionString
         }
         // JWT settings — secret key via Key Vault, non-secret values inline
         {

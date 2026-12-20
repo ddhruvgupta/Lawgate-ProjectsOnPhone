@@ -6,6 +6,10 @@ to the App Service Free tier (F1).
 
 **Branch:** `feat/azure-sql-f1` off `main`.
 
+**Status (2026-12-19):** Phase 1 done (commit `9715485`). Phase 2 done in code; `az bicep build` and
+`build-params` pass, but nothing has been deployed and `what-if` hasn't been run yet (needs `az login`).
+Phase 0, 3 and 4 not started.
+
 **Expected saving:** PostgreSQL Flexible B1ms + 32 GB storage (about $15–25/mo) and App Service B1
 (about $13/mo) both go to $0. The VNet, delegated subnets and private DNS zone are no longer needed.
 
@@ -169,6 +173,28 @@ login → upload → download flow works locally, and timestamps in API response
   Migrations happen at app startup.
 - Delete the GitHub secret `AZURE_POSTGRES_SERVER_NAME` after cutover.
 
+### 2.6 What was built, and where it differs from the above
+- **Auto-pause delay:** the free offer fixes it at 15 minutes and it can't be set, so the module
+  doesn't set `autoPauseDelay`. `maxVCores` defaults to 2 (as in Microsoft's free-offer examples), `minCapacity` 0.5.
+- **SQL server name:** `main.bicep` names it `${appName}-${environment}-sql-<6-char suffix>`, the same
+  suffix as the web app (`lawgate-prod-api-<suffix>`), so it's `lawgate-prod-sql-<suffix>`.
+- **Entra admin:** `main.bicepparam` leaves `sqlEntraAdminLogin`/`sqlEntraAdminObjectId` empty, and
+  `deploy.ps1` fills them with the signed-in az CLI user unless `-SqlEntraAdminLogin`/`-SqlEntraAdminObjectId`
+  are given. Running the script as a different person therefore changes the admin. Pin an Entra group
+  (`-SqlEntraAdminPrincipalType Group`) to avoid that.
+- **App Service SKU:** `appServiceSkuName` param (`F1` default; `B1`–`B3` allowed). `alwaysOn` follows it
+  (off on F1, on otherwise). The `/health` check stays: it doesn't query the DB, so it doesn't block auto-pause.
+- **DB user step (deploy.ps1 step 5) doesn't use sqlcmd.** It runs the T-SQL through the SqlClient built into
+  PowerShell with a token from `az account get-access-token --resource https://database.windows.net/`, so no
+  go-sqlcmd install is needed (Windows ships the legacy ODBC `sqlcmd`, which lacks `--authentication-method`).
+  It adds and removes a temporary firewall rule for the caller's IP, and retries for up to ~2 min to cover
+  rule propagation and a DB resume. It's idempotent and also re-adds `db_owner` if missing.
+  `-SkipMigrations` is replaced by `-SkipDbUser`; the old local-migration steps are gone.
+- **Workflow health check** polls `/health` for up to 3 min instead of a fixed 45 s wait. Startup migrations
+  run before `app.Run()` and rethrow on failure, so a healthy response means migrations succeeded.
+- **Key Vault:** the `DatabaseConnectionString` secret is no longer in the template, but an incremental
+  deployment won't delete it. It still holds the Postgres password; delete it in Phase 4.
+
 **Exit criteria for Phase 2:** `az deployment group what-if` shows the SQL server and database added,
 the plan changed to F1, the web app's VNet integration removed, and **no deletion of the Postgres
 server yet** (it's outside the template, so what-if won't delete it; confirm this).
@@ -179,22 +205,30 @@ server yet** (it's outside the template, so what-if won't delete it; confirm thi
 
 Do this in a quiet window. Expect about 30–60 min of downtime.
 
-### 3A. Create the target
-1. Deploy **only** `modules/sql-database.bicep` on its own (`az deployment group create -f
-   infra/modules/sql-database.bicep ...`). The SQL server and DB come up alongside Postgres, and the
-   running app is untouched. Don't deploy the full `main.bicep` yet: it would switch the app's
-   connection string and remove its VNet integration before the data is copied.
-2. Run the managed-identity user step (2.4).
-3. Create the schema from your machine, as the Entra admin (add your IP to the SQL firewall
-   temporarily): `dotnet ef database update` with an `Authentication=Active Directory Default`
-   connection string.
+### 3A. Create the target (optional early check)
+1. Deploy **only** `modules/sql-database.bicep` on its own, to confirm the free offer is accepted
+   before touching the app. The SQL server and DB come up alongside Postgres, and the running app is
+   untouched. **Use exactly the server name `main.bicep` will compute** (`lawgate-prod-sql-<suffix>`,
+   where `<suffix>` is the 6 characters after `lawgate-prod-api-` in the web app's name); any other name
+   leaves an orphan server when the full template later creates its own.
+
+   ```bash
+   az deployment group create -g project-management -f infra/modules/sql-database.bicep \
+     -p serverName=lawgate-prod-sql-<suffix> entraAdminLogin=<your UPN> entraAdminObjectId=<your object id>
+   ```
+   Don't deploy the full `main.bicep` yet: it switches the app's connection string and removes its VNet
+   integration.
+2. The managed-identity user and the schema don't need separate steps: `deploy.ps1` creates the user
+   right after its Bicep step (3B.3), and the app applies migrations when it starts (3B.5).
 
 ### 3B. Switch over (fresh start, no data copy)
 
 1. Stop the web app.
 2. Empty the `legal-documents` blob container. Its blobs belong to test rows that won't exist in the new DB.
-3. Deploy the full `main.bicep` (`deploy.ps1`). This switches the connection string, removes VNet
-   integration, turns off Always On and scales the plan to F1.
+3. Deploy the full `main.bicep` with `deploy.ps1 -ResourceGroup project-management -SkipFrontend`.
+   This switches the connection string, removes VNet integration, turns off Always On, scales the plan
+   to F1, and (step 5) creates the app's database user. Check the what-if output before confirming:
+   no Postgres deletion, one SQL server.
 4. Merge `feat/azure-sql-f1` → `main`. The deploy workflow pushes the new code.
 5. Start the web app. Watch Log Stream / App Insights for the startup migration ("no pending
    migrations") and the first successful queries.
@@ -214,7 +248,9 @@ nothing to copy back.
    Flexible Server restarts automatically after 7 days and starts billing again.
 2. Delete the VNet `lawgate-prod-webappVnet`, its subnets and the `privatelink.postgres.database.azure.com`
    private DNS zone, once nothing references them.
-3. Remove the obsolete Postgres modules (`database.bicep`, `vnet.bicep`) from the repo.
+3. Remove the obsolete Postgres modules (`database.bicep`, `vnet.bicep`) from the repo (no longer
+   referenced by `main.bicep`). Delete the Key Vault secret `DatabaseConnectionString` (it holds the
+   Postgres password) and the GitHub secrets `AZURE_POSTGRES_SERVER_NAME` and `AZURE_DATABASE_CONNECTION_STRING`.
 4. Cost Management → **Budget** of e.g. $5/month with an email alert at 50%/100%.
 5. Check the free-allowance usage on the database's Overview blade weekly for the first month.
    If it trends toward running out, lower `autoPauseDelay`, or look for anything waking the DB.
