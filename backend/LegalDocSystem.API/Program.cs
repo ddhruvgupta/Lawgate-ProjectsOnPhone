@@ -9,6 +9,7 @@ using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -73,29 +74,38 @@ builder.Services.AddScoped<IPlatformAdminService, PlatformAdminService>();
 // Register Background Services
 builder.Services.AddHostedService<DocumentCleanupService>();
 
-// Rate Limiting — auth endpoints: 10 req/min; global: 100 req/min
+// App Service's front end proxies every request, so RemoteIpAddress is the proxy's
+// address unless we read X-Forwarded-For. ForwardLimit stays 1: only the rightmost
+// entry is used, which the front end appends itself, so a client can't fake it.
+// Trust lists are cleared because App Service has no fixed proxy range, and the app
+// is only reachable through that front end.
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
+// Rate Limiting, per client IP — auth endpoints: 10 req/min; global: 100 req/min
 // Disabled in Testing environment to avoid 429s in integration tests
 var isTesting = builder.Environment.IsEnvironment("Testing");
 builder.Services.AddRateLimiter(options =>
 {
-    options.AddFixedWindowLimiter("auth", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = isTesting ? int.MaxValue : 10;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = isTesting ? int.MaxValue : 0;
-    });
-
-    options.AddFixedWindowLimiter("global", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = isTesting ? int.MaxValue : 100;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = isTesting ? int.MaxValue : 5;
-    });
-
+    options.AddPolicy("auth", context => PerIpLimiter(context, permitLimit: 10, queueLimit: 0));
+    options.AddPolicy("global", context => PerIpLimiter(context, permitLimit: 100, queueLimit: 5));
     options.RejectionStatusCode = 429;
 });
+
+RateLimitPartition<string> PerIpLimiter(HttpContext context, int permitLimit, int queueLimit) =>
+    RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = isTesting ? int.MaxValue : permitLimit,
+            Window = TimeSpan.FromMinutes(1),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = isTesting ? int.MaxValue : queueLimit,
+        });
 
 // Response Compression
 builder.Services.AddResponseCompression(options =>
@@ -186,6 +196,9 @@ if (app.Environment.IsDevelopment())
     app.UseSwagger();
     app.UseSwaggerUI();
 }
+
+// First, so logging and the rate limiter see the real client IP.
+app.UseForwardedHeaders();
 
 app.UseSerilogRequestLogging();
 
