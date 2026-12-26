@@ -74,18 +74,6 @@ builder.Services.AddScoped<IPlatformAdminService, PlatformAdminService>();
 // Register Background Services
 builder.Services.AddHostedService<DocumentCleanupService>();
 
-// App Service's front end proxies every request, so RemoteIpAddress is the proxy's
-// address unless we read X-Forwarded-For. ForwardLimit stays 1: only the rightmost
-// entry is used, which the front end appends itself, so a client can't fake it.
-// Trust lists are cleared because App Service has no fixed proxy range, and the app
-// is only reachable through that front end.
-builder.Services.Configure<ForwardedHeadersOptions>(options =>
-{
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor;
-    options.KnownIPNetworks.Clear();
-    options.KnownProxies.Clear();
-});
-
 // Rate Limiting, per client IP — auth endpoints: 10 req/min; global: 100 req/min
 // Disabled in Testing environment to avoid 429s in integration tests
 var isTesting = builder.Environment.IsEnvironment("Testing");
@@ -197,8 +185,20 @@ if (app.Environment.IsDevelopment())
     app.UseSwaggerUI();
 }
 
-// First, so logging and the rate limiter see the real client IP.
-app.UseForwardedHeaders();
+// App Service's front end proxies every request, so read the client IP from
+// X-Forwarded-For, first so logging and the rate limiter see it. Only there: anywhere
+// else callers can reach Kestrel directly and fake the header. Trust lists are cleared
+// because App Service has no fixed proxy range; ForwardLimit stays 1, so only the entry
+// the front end appended is used. Skipped when ASPNETCORE_FORWARDEDHEADERS_ENABLED already
+// added this middleware: a second pass would read the next, client-supplied entry.
+if (!string.IsNullOrEmpty(app.Configuration["WEBSITE_SITE_NAME"])
+    && !app.Configuration.GetValue<bool>("FORWARDEDHEADERS_ENABLED"))
+{
+    var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor };
+    forwardedHeaders.KnownIPNetworks.Clear();
+    forwardedHeaders.KnownProxies.Clear();
+    app.UseForwardedHeaders(forwardedHeaders);
+}
 
 app.UseSerilogRequestLogging();
 
