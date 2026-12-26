@@ -188,7 +188,7 @@ All registered as **scoped** services in DI:
 | Service | Responsibility |
 |---------|---------------|
 | `JwtTokenService` | Create/validate JWT tokens, extract claims |
-| `AuthService` | Register, login, refresh token, email verify, password reset |
+| `AuthService` | Register, login, logout, refresh token, email verify, password reset |
 | `AcsEmailService` | Send transactional email via Azure Communication Services (Production) |
 | `ConsoleEmailService` | Log emails to console + `logs/emails/` files (Development) |
 | `AzureBlobStorageService` | Generate SAS upload/download URLs, delete blobs |

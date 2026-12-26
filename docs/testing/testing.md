@@ -104,7 +104,8 @@ npm run test:coverage # with V8 coverage report
 | `src/components/RoleGuard.test.tsx` | Role matching (case-insensitive) and the access denied fallback |
 | `src/components/GuestRoute.test.tsx` | Signed-in users are redirected; guests see the page |
 | `src/components/StorageBar.test.tsx` | Tier badge, progress bar, upgrade warning, trial countdown |
-| `src/contexts/AuthContext.test.tsx` | Cross-tab sync; only the verified account is marked verified |
+| `src/contexts/AuthContext.test.tsx` | Session restore; logout; cross-tab sync; only the verified account is marked verified |
+| `src/services/api.test.ts` | Tokens stay out of `localStorage`; one refresh for parallel 401s; logout waits for a running refresh |
 | `src/pages/LoginPage.test.tsx` | Failed login errors; password show/hide |
 | `src/pages/ProjectDetailPage.test.tsx` | Project detail page |
 | `src/pages/VerifyEmailPage.test.tsx` | Success, unusable link, temporary failure with retry |

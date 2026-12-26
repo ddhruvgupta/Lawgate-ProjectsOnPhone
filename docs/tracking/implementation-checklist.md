@@ -244,6 +244,7 @@ To recreate them, add in **GitHub → Settings → Secrets and variables → Act
 - [ ] Invite a test user, click "Accept Invitation" in the email, sign in (new flow, PR #52)
 - [ ] Register a new user and complete email verification end-to-end
 - [ ] Rate limiter: 11 quick failed logins from one machine → the 11th gets 429, while another network can still sign in (PR #52)
+- [ ] Sign in, reload and sign out in Chrome, Safari and Firefox; the reload should keep you signed in (PR #55)
 - [ ] Check Application Insights for any errors
 - [ ] Confirm logs appear in Log Analytics Workspace
 
@@ -274,7 +275,7 @@ Found while updating this checklist:
 - [x] Rate limiting configured — auth: 10/min, global: 100/min
 - [x] Security headers middleware active — CSP, X-Frame-Options, etc.
 - [ ] Custom domain configured (optional — add `CNAME` to your DNS after deployment)
-- [x] Review and optimize database indexes — `AddPerformanceIndexes` migration added (ix_documents_project_status, ix_auditlogs_company_entity, ix_users_refreshtoken)
+- [x] Review and optimize database indexes — `AddPerformanceIndexes` migration added (ix_documents_project_status, ix_auditlogs_company_entity, ix_users_refreshtoken; the last was replaced by the `RefreshTokens` indexes in PR #55)
 - [ ] Load test the `/api/documents/upload-url` and `/api/auth/login` endpoints before launch
 
 ### Launch
@@ -382,6 +383,8 @@ Found while updating this checklist:
 - Rate limits are counted per client IP
 
 **Recently Completed** (May 2026):
+- Refresh token moved to an `HttpOnly` cookie, one session per device, server-side sign-out, 15-minute access tokens (PR #55)
+- Upload links no longer written to the logs (PR #54)
 - Document upload pipeline fixed, storage quota bar, responsive sidebar (PR #44)
 - Performance indexes migration (PR #43)
 - Retry on transient database failures; emails no longer block registration (PR #46)
@@ -409,7 +412,7 @@ Found while updating this checklist:
 **Recently Completed** (March 2026 — Phase 6):
 - Email verification: `IsEmailVerified`, `EmailVerificationToken`, `EmailVerificationTokenExpiry` on User; migration `20260408000000_AddEmailVerification`
 - Password reset: `ForgotPasswordAsync`, `ResetPasswordAsync` in AuthService + controller endpoints
-- Refresh token: `RefreshTokenAsync` with atomic rotation (SHA-256 hashed, prevents replay attacks)
+- Refresh token: `RefreshTokenAsync` with atomic rotation (SHA-256 hashed, prevents replay attacks); reworked in PR #55
 - `IEmailService` + `ConsoleEmailService` (logs to console + `logs/emails/` files); `AcsEmailService` for Production
 - Rate limiting: `FixedWindowLimiter` on auth (10/min) and global (100/min)
 - Security headers middleware: CSP, X-Frame-Options, Referrer-Policy, CORP, Permissions-Policy
