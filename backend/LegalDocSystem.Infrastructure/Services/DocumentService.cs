@@ -167,7 +167,7 @@ namespace LegalDocSystem.Infrastructure.Services
             return MapToDto(document, document.UploadedBy.FirstName + " " + document.UploadedBy.LastName);
         }
 
-        public async Task<string> GenerateDownloadUrlAsync(int documentId, int userId)
+        public async Task<string> GenerateDownloadUrlAsync(int documentId, int userId, bool saveAsFile = false)
         {
             var user = await _context.Users.FindAsync(userId);
             if (user == null) throw new KeyNotFoundException("User not found");
@@ -180,7 +180,8 @@ namespace LegalDocSystem.Infrastructure.Services
             if (document.Project.CompanyId != user.CompanyId)
                 throw new UnauthorizedAccessException("Access to this document is not allowed");
 
-            return _blobStorageService.GetSasUri(document.BlobStoragePath, document.BlobContainerName, StorageAccessPermissions.Read, 10);
+            return _blobStorageService.GetSasUri(document.BlobStoragePath, document.BlobContainerName, StorageAccessPermissions.Read, 10,
+                saveAsFile ? document.FileName : null);
         }
 
         public async Task<DocumentDto> GetDocumentAsync(int documentId, int userId)

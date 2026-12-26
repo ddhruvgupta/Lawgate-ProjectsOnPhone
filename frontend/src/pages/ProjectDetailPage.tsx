@@ -10,7 +10,7 @@ import { useToast } from '../contexts/ToastContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { ProjectStatusBadge } from '../components/ProjectStatusBadge';
 import { formatDate, formatBytes } from '../utils/formatters';
-import type { UpdateProjectRequest, UploadDocumentRequest } from '../types';
+import type { Document, UpdateProjectRequest, UploadDocumentRequest } from '../types';
 import {
   ArrowLeftIcon,
   PencilIcon,
@@ -79,12 +79,12 @@ export const ProjectDetailPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { showToast } = useToast();
-  const { canEditProject, canDeleteProject, canUploadDocument } = usePermissions();
+  const { canEditProject, canDeleteProject, canUploadDocument, canDeleteDocument } = usePermissions();
   const queryClient = useQueryClient();
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
-  const [viewDoc, setViewDoc] = useState<{ url: string; fileName: string } | null>(null);
+  const [docToDelete, setDocToDelete] = useState<Document | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -143,14 +143,28 @@ export const ProjectDetailPage: React.FC = () => {
     onError: () => showToast('Failed to delete project', 'error'),
   });
 
+  // Optimistic: the row disappears immediately and comes back if the server refuses.
   const deleteDocMutation = useMutation({
-    mutationFn: (docId: number) => apiService.deleteDocument(docId),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-      showToast('Document deleted', 'success');
+    mutationKey: ['deleteDocument', projectId],
+    mutationFn: (doc: Document) => apiService.deleteDocument(doc.id),
+    onMutate: async (doc) => {
+      await queryClient.cancelQueries({ queryKey: ['documents', projectId] });
+      queryClient.setQueryData<Document[]>(['documents', projectId], (docs = []) =>
+        docs.filter((d) => d.id !== doc.id));
     },
-    onError: () => showToast('Failed to delete document', 'error'),
+    onSuccess: (_data, doc) => showToast(`"${doc.fileName}" deleted`, 'success'),
+    onError: (_err, doc) => {
+      queryClient.setQueryData<Document[]>(['documents', projectId], (docs = []) =>
+        [...docs.filter((d) => d.id !== doc.id), doc]);
+      showToast(`Failed to delete "${doc.fileName}"`, 'error');
+    },
+    onSettled: () => {
+      // Refetch only after the last pending delete, or rows still being deleted would reappear.
+      if (queryClient.isMutating({ mutationKey: ['deleteDocument', projectId] }) === 1) {
+        queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
+        queryClient.invalidateQueries({ queryKey: ['projects'] });
+      }
+    },
   });
 
   const {
@@ -276,29 +290,29 @@ export const ProjectDetailPage: React.FC = () => {
     setEditOpen(true);
   };
 
-  const handleDownload = async (docId: number, fileName: string) => {
+  const handleDownload = async (docId: number) => {
     try {
-      const url = await apiService.getDownloadUrl(docId);
+      // The link is served as an attachment, so this saves the file and stays on the page.
       const a = document.createElement('a');
-      a.href = url;
-      a.download = fileName;
+      a.href = await apiService.getDownloadUrl(docId, true);
       a.click();
     } catch {
       showToast('Failed to get download link', 'error');
     }
   };
 
-  const handleView = async (docId: number, fileName: string) => {
-    const ext = fileName.split('.').pop()?.toLowerCase() ?? '';
+  const handleView = async (docId: number) => {
+    // Open the tab before awaiting: popup blockers can reject window.open after a delay.
+    const tab = window.open('', '_blank');
+    if (!tab) {
+      showToast('Your browser blocked the new tab. Allow pop-ups to view documents.', 'error');
+      return;
+    }
+    tab.opener = null;
     try {
-      const url = await apiService.getDownloadUrl(docId);
-      if (ext === 'pdf') {
-        setViewDoc({ url, fileName });
-      } else {
-        // Non-PDF: open in new tab
-        window.open(url, '_blank', 'noopener,noreferrer');
-      }
+      tab.location.href = await apiService.getDownloadUrl(docId);
     } catch {
+      tab.close();
       showToast('Failed to get preview link', 'error');
     }
   };
@@ -496,28 +510,30 @@ export const ProjectDetailPage: React.FC = () => {
                 <div className="flex items-center gap-1 flex-shrink-0">
                   <span className="text-xs text-gray-400 dark:text-gray-500 mr-2">{formatDate(doc.createdAt)}</span>
                   <button
-                    onClick={() => handleView(doc.id, doc.fileName)}
+                    onClick={() => handleView(doc.id)}
                     className="p-1.5 text-gray-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/30 rounded-lg transition-colors"
-                    title={doc.fileName.toLowerCase().endsWith('.pdf') ? 'View PDF' : 'Open in new tab'}
+                    title="Open in new tab"
                   >
                     {doc.fileName.toLowerCase().endsWith('.pdf')
                       ? <EyeIcon className="w-4 h-4" />
                       : <ArrowTopRightOnSquareIcon className="w-4 h-4" />}
                   </button>
                   <button
-                    onClick={() => handleDownload(doc.id, doc.fileName)}
+                    onClick={() => handleDownload(doc.id)}
                     className="p-1.5 text-gray-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/30 rounded-lg transition-colors"
                     title="Download"
                   >
                     <ArrowDownTrayIcon className="w-4 h-4" />
                   </button>
-                  <button
-                    onClick={() => deleteDocMutation.mutate(doc.id)}
-                    className="p-1.5 text-gray-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
-                    title="Delete"
-                  >
-                    <TrashIcon className="w-4 h-4" />
-                  </button>
+                  {canDeleteDocument && (
+                    <button
+                      onClick={() => setDocToDelete(doc)}
+                      className="p-1.5 text-gray-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/30 rounded-lg transition-colors"
+                      title="Delete"
+                    >
+                      <TrashIcon className="w-4 h-4" />
+                    </button>
+                  )}
                 </div>
               </li>
             ))}
@@ -797,41 +813,30 @@ export const ProjectDetailPage: React.FC = () => {
         </div>
       </Dialog>
 
-      {/* PDF / Document Viewer Modal */}
-      <Dialog open={viewDoc !== null} onClose={() => setViewDoc(null)} className="relative z-50">
-        <div className="fixed inset-0 bg-black/60" aria-hidden="true" />
-        <div className="fixed inset-0 flex flex-col">
-          {/* Toolbar */}
-          <div className="flex items-center justify-between bg-gray-900 text-white px-4 py-2 flex-shrink-0">
-            <span className="text-sm font-medium truncate max-w-lg">{viewDoc?.fileName}</span>
-            <div className="flex items-center gap-2 flex-shrink-0 ml-4">
-              <a
-                href={viewDoc?.url ?? '#'}
-                download={viewDoc?.fileName}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors"
-                aria-label="Download"
-              >
-                <ArrowDownTrayIcon className="w-3.5 h-3.5" /> Download
-              </a>
+      {/* Delete Document Confirm Modal */}
+      <Dialog open={docToDelete !== null} onClose={() => setDocToDelete(null)} className="relative z-50">
+        <div className="fixed inset-0 bg-black/30" aria-hidden="true" />
+        <div className="fixed inset-0 flex items-center justify-center p-4">
+          <DialogPanel className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-sm p-6">
+            <DialogTitle className="text-base font-semibold text-gray-900 dark:text-white mb-2">Delete Document</DialogTitle>
+            <p className="text-sm text-gray-600 dark:text-gray-400 mb-6 break-words">
+              Are you sure you want to delete <strong>{docToDelete?.fileName}</strong>? This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button onClick={() => setDocToDelete(null)} className="px-4 py-2 text-sm font-medium text-gray-700 dark:text-gray-300 bg-white dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded-lg hover:bg-gray-50 dark:hover:bg-gray-600">
+                Cancel
+              </button>
               <button
-                onClick={() => setViewDoc(null)}
-                aria-label="Close viewer"
-                className="p-1.5 rounded-md hover:bg-gray-700 transition-colors"
+                onClick={() => {
+                  if (docToDelete) deleteDocMutation.mutate(docToDelete);
+                  setDocToDelete(null);
+                }}
+                className="px-4 py-2 text-sm font-medium text-white bg-red-600 rounded-lg hover:bg-red-700"
               >
-                <XMarkIcon className="w-5 h-5" />
+                Delete Document
               </button>
             </div>
-          </div>
-          {/* Iframe */}
-          <div className="flex-1 bg-gray-800">
-            {viewDoc && (
-              <iframe
-                src={viewDoc.url}
-                title={viewDoc.fileName}
-                className="w-full h-full border-0"
-              />
-            )}
-          </div>
+          </DialogPanel>
         </div>
       </Dialog>
     </div>

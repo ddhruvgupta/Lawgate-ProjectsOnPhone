@@ -199,7 +199,7 @@ All seeded users have `IsEmailVerified = true`.
 - `POST /api/documents/upload-url` — Generate SAS upload URL
 - `POST /api/documents/{id}/confirm` — Confirm upload
 - `GET  /api/documents/{id}` — Get document
-- `GET  /api/documents/{id}/download-url` — Generate SAS download URL
+- `GET  /api/documents/{id}/download-url` — Generate SAS download URL (`?download=true` makes the browser save the file)
 - `GET  /api/documents/project/{projectId}` — List project documents
 - `DELETE /api/documents/{id}` — Delete document
 
