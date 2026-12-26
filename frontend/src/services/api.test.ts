@@ -28,6 +28,7 @@ beforeEach(() => {
   Object.assign(apiService, { accessToken: null, userId: null, onSessionRefreshed: null })
   localStorage.clear()
   localStorage.setItem(SESSION_KEY, '1')
+  document.body.hidden = false
   location = { href: '/projects' }
   vi.unstubAllGlobals()
   vi.stubGlobal('location', location) // jsdom can't navigate
@@ -115,6 +116,30 @@ describe('apiService session handling', () => {
     await expect(apiService.refreshSession()).rejects.toThrow('Another user')
     expect(location.href).toBe('/dashboard')
     expect(onRefreshed).not.toHaveBeenCalled()
+  })
+
+  it('reloads the page when a different user signs in on it', async () => {
+    routes = { '/auth/refresh': () => session('a', 1), '/auth/login': () => session('b', 2) }
+    await apiService.refreshSession()
+    await expect(apiService.login({ email: 'b@b.c', password: 'x' })).rejects.toThrow('Another user')
+    expect(location.href).toBe('/dashboard')
+    expect(document.body.hidden).toBe(true)
+    expect(localStorage.getItem(SESSION_KEY)).not.toBe('1') // tells the other tabs
+  })
+
+  it('does not end a session that another tab started while the logout waited', async () => {
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (_name: string, run: () => Promise<unknown>) => {
+          localStorage.setItem(SESSION_KEY, '2') // the other tab, which had the lock
+          return run()
+        },
+      },
+    })
+    await apiService.logout()
+    expect(calls).toEqual([])
+    expect(localStorage.getItem(SESSION_KEY)).toBe('2')
+    expect(location.href).toBe('/login')
   })
 
   it('holds back requests that change the cookie while another one runs', async () => {

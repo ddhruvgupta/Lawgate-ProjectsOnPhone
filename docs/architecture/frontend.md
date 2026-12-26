@@ -314,7 +314,7 @@ export const authService = {
 - The access token (15 min) lives in memory in `apiService`. The refresh token is in an `HttpOnly` cookie that scripts can't read.
 - On page load, `AuthContext` calls `/auth/refresh` to restore the session, but only if the `session` marker is in `localStorage`. The marker holds a timestamp, no token or user data.
 - Sign-in, sign-out and email verification change the marker, which tells other tabs to follow.
-- If the session ends or another user signs in, a tab that had someone signed in does a full page load, which drops their cached data. A 401 on refresh affects only that tab and leaves the marker.
+- If the session ends or another user signs in, a tab that had someone signed in does a full page load, which drops their cached data. A page brought back by the Back button reloads too. A 401 on refresh affects only that tab and leaves the marker.
 - Login, register, refresh and logout run one at a time across tabs (Web Locks), so a late answer can't replace a newer refresh cookie.
 
 The snippets here are simplified; see `src/services/api.ts` and `src/contexts/AuthContext.tsx`.

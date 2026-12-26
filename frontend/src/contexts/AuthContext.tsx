@@ -16,7 +16,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     const restore = () =>
       apiService
         .refreshSession()
-        .catch(() => {}) // apiService leaves the page if the session is over
+        .catch(() => {
+          // The marker changed but we can't tell whose session it is now, so stop showing the old one.
+          setToken(null);
+          setUser(null);
+        })
         .finally(() => setIsLoading(false));
     const handleStorage = (e: StorageEvent) => {
       if (e.key !== SESSION_KEY) return;
@@ -25,16 +29,23 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       else restore();
     };
 
+    // The Back button can bring back a page as it was, with the data of someone who has signed out.
+    const handlePageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload();
+    };
+
     apiService.onSessionRefreshed = (session) => {
       setToken(session.token);
       setUser(session.user);
     };
     window.addEventListener('storage', handleStorage);
+    window.addEventListener('pageshow', handlePageShow);
     if (localStorage.getItem(SESSION_KEY) !== null) restore();
 
     return () => {
       apiService.onSessionRefreshed = null;
       window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 

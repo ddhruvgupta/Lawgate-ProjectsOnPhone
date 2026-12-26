@@ -189,6 +189,30 @@ describe('AuthContext — cross-tab sync', () => {
     expect(apiService.leaveSession).toHaveBeenCalledOnce()
   })
 
+  it('stops showing the old user when the new session cannot be read', async () => {
+    localStorage.setItem('session', '1')
+    serverSession(verifiedUser)
+    renderAuthProvider()
+    await waitFor(() => expect(text('authenticated')).toBe('true'))
+
+    serverSession({ status: 503 })
+    otherTabSets('2')
+    await waitFor(() => expect(text('authenticated')).toBe('false'))
+    expect(text('email')).toBe('null')
+  })
+
+  it('reloads a page that the Back button brought back', () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    renderAuthProvider()
+    const show = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }))
+    show(false)
+    expect(reload).not.toHaveBeenCalled()
+    show(true)
+    expect(reload).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
+  })
+
   it('follows the newer sign-in when a sign-out event arrives late', async () => {
     renderAuthProvider()
     serverSession(verifiedUser)

@@ -79,7 +79,17 @@ class ApiService {
 
   private _leave(path: string) {
     this.accessToken = null;
+    document.body.hidden = true; // the Back button may show this page again, see 'pageshow' in AuthContext
     window.location.href = path;
+  }
+
+  private _setSession(session: TokenResponse) {
+    if (this.userId !== null && this.userId !== session.user.id) {
+      this._leave('/dashboard');
+      throw new Error('Another user signed in');
+    }
+    this.userId = session.user.id;
+    this.accessToken = session.token;
   }
 
   /** Gets a new access token using the refresh cookie. Concurrent callers share one request. */
@@ -106,13 +116,7 @@ class ApiService {
     // Another tab signed in or verified an email meanwhile, so this answer may be out of date.
     if (markerNow !== marker) return this._requestSession();
 
-    if (this.userId !== null && this.userId !== data.data.user.id) {
-      this._leave('/dashboard');
-      throw new Error('Another user signed in');
-    }
-
-    this.userId = data.data.user.id;
-    this.accessToken = data.data.token;
+    this._setSession(data.data);
     this.onSessionRefreshed?.(data.data);
     return data.data;
   }
@@ -131,16 +135,18 @@ class ApiService {
     return withAuthLock(async () => {
       const { data } = await this.api.post<ApiResponse<TokenResponse>>(url, body);
       if (data.success && data.data) {
-        this.userId = data.data.user.id;
-        this.accessToken = data.data.token;
         localStorage.setItem(SESSION_KEY, String(Date.now()));
+        this._setSession(data.data);
       }
       return data;
     });
   }
 
   async logout(): Promise<void> {
+    const marker = localStorage.getItem(SESSION_KEY);
     await withAuthLock(async () => {
+      // Another tab signed in while this waited: the cookie is now that session's, so leave it alone.
+      if (localStorage.getItem(SESSION_KEY) !== marker) return;
       await this.api.post('/auth/logout');
       localStorage.removeItem(SESSION_KEY);
     });
