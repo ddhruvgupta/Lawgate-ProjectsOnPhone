@@ -420,6 +420,25 @@ describe('ProjectDetailPage', () => {
     expect(screen.queryByTitle('Document download')).not.toBeInTheDocument()
   })
 
+  it('keeps an earlier download running when another one starts', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument, { ...sampleDocument, id: 2, fileName: 'other.pdf' }])
+    mockApiService.getDownloadUrl.mockImplementation((id: number) => Promise.resolve(`https://fake.blob/${id}`))
+
+    renderPage()
+    await userEvent.click((await screen.findAllByTitle('Download'))[0])
+    const first = await screen.findByTitle('Document download')
+    const firstUrl = first.getAttribute('src')
+    await userEvent.click(screen.getAllByTitle('Download')[1])
+
+    await waitFor(() => expect(screen.getAllByTitle('Document download')).toHaveLength(2))
+    expect(first).toBeInTheDocument()
+    expect(first).toHaveAttribute('src', firstUrl)
+
+    // A failure removes only its own frame.
+    fireEvent.load(screen.getAllByTitle('Document download')[1])
+    expect(screen.getAllByTitle('Document download')).toEqual([first])
+  })
+
   it('shows error toast when download fails', async () => {
     mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
     mockApiService.getDownloadUrl.mockRejectedValue(new Error('Not found'))

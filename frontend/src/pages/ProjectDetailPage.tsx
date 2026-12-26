@@ -86,7 +86,7 @@ export const ProjectDetailPage: React.FC = () => {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [docToDelete, setDocToDelete] = useState<Document | null>(null);
-  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [downloadUrls, setDownloadUrls] = useState<string[]>([]);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -299,7 +299,8 @@ export const ProjectDetailPage: React.FC = () => {
 
   const handleDownload = async (docId: number) => {
     try {
-      setDownloadUrl(await apiService.getDownloadUrl(docId, true));
+      const url = await apiService.getDownloadUrl(docId, true);
+      setDownloadUrls((urls) => (urls.includes(url) ? urls : [...urls, url]));
     } catch {
       showToast('Failed to get download link', 'error');
     }
@@ -817,19 +818,21 @@ export const ProjectDetailPage: React.FC = () => {
         </div>
       </Dialog>
 
-      {/* Downloads run in a hidden frame so a storage error can't replace this page.
-          A saved file never fires onLoad; only an error page does. */}
-      {downloadUrl && (
+      {/* Each download gets its own hidden frame, so a storage error can't replace this page and
+          a new download can't cancel an earlier one. A saved file never fires onLoad; only an error
+          page does, so frames of saved files stay until the user leaves the page. */}
+      {downloadUrls.map((url) => (
         <iframe
+          key={url}
           hidden
           title="Document download"
-          src={downloadUrl}
+          src={url}
           onLoad={() => {
-            setDownloadUrl(null);
+            setDownloadUrls((urls) => urls.filter((u) => u !== url));
             showToast('Failed to download document', 'error');
           }}
         />
-      )}
+      ))}
 
       {/* Delete Document Confirm Modal */}
       <Dialog open={docToDelete !== null} onClose={() => setDocToDelete(null)} className="relative z-50">
