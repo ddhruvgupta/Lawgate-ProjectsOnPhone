@@ -6,6 +6,7 @@ using LegalDocSystem.Domain.Enums;
 using LegalDocSystem.Infrastructure.Data;
 using LegalDocSystem.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NSubstitute;
@@ -165,6 +166,25 @@ public class DocumentServiceTests : IDisposable
             $"company-{_companyId}",
             Arg.Any<StorageAccessPermissions>(),
             15);
+    }
+
+    [Fact]
+    public async Task GenerateUploadUrlAsync_DoesNotLogSasUrl()
+    {
+        // Anyone who can read the logs could use the URL to write to the blob.
+        _blob.GetSasUri(default!, default!, default, default)
+             .ReturnsForAnyArgs("https://blob.example.com/doc?sig=secret-signature");
+        var logger = Substitute.For<ILogger<DocumentService>>();
+        var sut = new DocumentService(_context, _blob, logger, Options.Create(new UploadOptions()));
+
+        await sut.GenerateUploadUrlAsync(_ownerId, ValidUploadDto());
+
+        var messages = logger.ReceivedCalls()
+            .Where(c => c.GetMethodInfo().Name == nameof(ILogger.Log))
+            .Select(c => c.GetArguments()[2]!.ToString())
+            .ToList();
+        messages.Should().NotBeEmpty();
+        messages.Should().NotContain(m => m!.Contains("secret-signature"));
     }
 
     [Fact]

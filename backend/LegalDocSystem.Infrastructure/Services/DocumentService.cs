@@ -71,8 +71,8 @@ namespace LegalDocSystem.Infrastructure.Services
             // Generate Write SAS URL — expiry scales with declared file size
             int sasExpiryMinutes = ComputeSasExpiryMinutes(dto.FileSizeBytes);
             string uploadUrl = _blobStorageService.GetSasUri(blobName, containerName, StorageAccessPermissions.Create | StorageAccessPermissions.Write, sasExpiryMinutes);
-            _logger.LogInformation("GenerateUploadUrl: container={Container} blob={Blob} sasExpiry={Expiry}min uploadUrl={UploadUrl}",
-                containerName, blobName, sasExpiryMinutes, uploadUrl);
+            _logger.LogInformation("GenerateUploadUrl: container={Container} blob={Blob} sasExpiry={Expiry}min",
+                containerName, blobName, sasExpiryMinutes);
 
             // Create Pending Document Entity
             var document = new Document
