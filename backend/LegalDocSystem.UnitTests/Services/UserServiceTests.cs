@@ -141,6 +141,79 @@ public class UserServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task CreateUserAsync_SetsIsEmailVerifiedFalse_AndStoresVerificationToken()
+    {
+        // Invited users start unverified; clicking the invite email button verifies them.
+        var company = CreateAndSaveCompany();
+        var dto = new CreateUserDto
+        {
+            FirstName = "Invited",
+            LastName = "User",
+            Email = "invited@test.com",
+            Password = "Test@1234",
+            Role = UserRole.User
+        };
+
+        await _sut.CreateUserAsync(company.Id, dto, "admin@test.com");
+
+        var saved = await _context.Users.FirstAsync(u => u.Email == "invited@test.com");
+        saved.IsEmailVerified.Should().BeFalse();
+        saved.EmailVerificationToken.Should().NotBeNullOrEmpty();
+        // Invite links get 7 days (not the 24h of a self-service resend): invitees may not read email right away.
+        saved.EmailVerificationTokenExpiry.Should().BeCloseTo(DateTime.UtcNow.AddDays(7), TimeSpan.FromMinutes(1));
+    }
+
+    [Fact]
+    public async Task CreateUserAsync_SendsInviteEmailWithVerificationUrl()
+    {
+        // The invite email button must point to /verify-email?token=... not /login.
+        var emailService = Substitute.For<IEmailService>();
+        var configuration = Substitute.For<IConfiguration>();
+        configuration["App:FrontendBaseUrl"].Returns("https://app.example.com");
+        var sut = new UserService(_context, emailService, configuration, NullLogger<UserService>.Instance);
+
+        var company = CreateAndSaveCompany("verifyme@test.com");
+        var dto = new CreateUserDto
+        {
+            FirstName = "Verify",
+            LastName = "Me",
+            Email = "verifylink@test.com",
+            Password = "Test@1234",
+            Role = UserRole.User
+        };
+
+        string? sentUrl = null;
+        await emailService.SendTeamInviteEmailAsync(
+            Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>(),
+            Arg.Do<string>(url => sentUrl = url), Arg.Any<string>());
+
+        await sut.CreateUserAsync(company.Id, dto, "admin@test.com");
+
+        await emailService.Received(1).SendTeamInviteEmailAsync(
+            toEmail: "verifylink@test.com",
+            firstName: "Verify",
+            invitedByName: "admin@test.com",
+            companyName: Arg.Any<string>(),
+            verificationUrl: Arg.Any<string>(),
+            temporaryPassword: "Test@1234");
+
+        // The link must use the configured frontend origin, not the localhost fallback.
+        const string prefix = "https://app.example.com/verify-email?token=";
+        sentUrl.Should().StartWith(prefix);
+
+        // The token in the link must be the one whose hash is stored, or the link won't verify.
+        var token = Uri.UnescapeDataString(sentUrl![prefix.Length..]);
+        token.Should().NotBeNullOrEmpty();
+        var expectedHash = Convert.ToBase64String(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token)));
+        var saved = await _context.Users.SingleAsync(u => u.Email == "verifylink@test.com");
+        saved.EmailVerificationToken.Should().Be(expectedHash);
+
+        // The invite email does the verifying, so no second, separate verification email goes out.
+        await emailService.DidNotReceiveWithAnyArgs().SendEmailVerificationAsync(default!, default!, default!);
+    }
+
+    [Fact]
     public async Task ToggleUserStatusAsync_FlipsIsActiveCorrectly()
     {
         // Arrange

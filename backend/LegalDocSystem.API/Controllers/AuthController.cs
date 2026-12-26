@@ -224,17 +224,22 @@ public class AuthController : ControllerBase
     /// </summary>
     [HttpPost("verify-email")]
     [AllowAnonymous]
-    public async Task<ActionResult<ApiResponse<object?>>> VerifyEmail([FromBody] VerifyEmailDto dto)
+    public async Task<ActionResult<ApiResponse<VerifyEmailResultDto>>> VerifyEmail([FromBody] VerifyEmailDto dto)
     {
         if (!ModelState.IsValid)
-            return BadRequest(ApiResponse<object?>.ErrorResponse("Invalid input",
+            return BadRequest(ApiResponse<VerifyEmailResultDto>.ErrorResponse("Invalid input",
                 ModelState.Values.SelectMany(v => v.Errors).Select(e => e.ErrorMessage).ToList()));
 
-        var success = await _authService.VerifyEmailAsync(dto.Token);
-        if (!success)
-            return BadRequest(ApiResponse<object?>.ErrorResponse("Invalid or expired verification token."));
+        // 400 is reserved for "this token can't be used": the client treats any other
+        // failure (429, 5xx, no response) as temporary and offers a retry.
+        var userId = await _authService.VerifyEmailAsync(dto.Token);
+        if (userId is null)
+            return BadRequest(ApiResponse<VerifyEmailResultDto>.ErrorResponse("Invalid or expired verification token."));
 
-        return Ok(ApiResponse<object?>.SuccessResponse(null, "Email verified successfully."));
+        // The id tells the client whose account was verified, so it only updates its
+        // signed-in user when it's the same account. Only the token's owner gets it.
+        return Ok(ApiResponse<VerifyEmailResultDto>.SuccessResponse(
+            new VerifyEmailResultDto { UserId = userId.Value }, "Email verified successfully."));
     }
 
     /// <summary>

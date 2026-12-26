@@ -32,11 +32,17 @@ const unverifiedUser: User = {
   isEmailVerified: false,
 }
 
+/** markEmailVerified from the probe's first render, to call after the session changes. */
+let firstMarkEmailVerified: ((userId: number) => void) | null = null
+
 /** Renders a probe component that exposes AuthContext values via test-ids. */
 function AuthProbe() {
-  const { user, token, isAuthenticated } = useAuth()
+  const { user, token, isAuthenticated, markEmailVerified } = useAuth()
+  firstMarkEmailVerified ??= markEmailVerified
   return (
     <div>
+      <button onClick={() => markEmailVerified(1)}>verify user 1</button>
+      <button onClick={() => markEmailVerified(2)}>verify user 2</button>
       <span data-testid="verified">{String(user?.isEmailVerified ?? 'null')}</span>
       <span data-testid="email">{user?.email ?? 'null'}</span>
       <span data-testid="token">{token ?? 'null'}</span>
@@ -63,6 +69,64 @@ function dispatchStorageEvent(key: string, newValue: string | null) {
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────────
+
+describe('AuthContext — markEmailVerified', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    firstMarkEmailVerified = null
+  })
+
+  it("an in-flight verification for user 1 doesn't mark user 2 after another tab switches accounts", async () => {
+    localStorage.setItem('token', 'tok1')
+    localStorage.setItem('user', JSON.stringify(unverifiedUser)) // id 1
+    renderAuthProvider()
+    await waitFor(() => expect(screen.getByTestId('verified').textContent).toBe('false'))
+
+    // Another tab signs in as user 2 while user 1's verify request is pending.
+    const bob = { ...unverifiedUser, id: 2, email: 'bob@example.com' }
+    localStorage.setItem('token', 'tok2')
+    localStorage.setItem('user', JSON.stringify(bob))
+    act(() => dispatchStorageEvent('user', JSON.stringify(bob)))
+    await waitFor(() => expect(screen.getByTestId('email').textContent).toBe('bob@example.com'))
+
+    // User 1's request completes, calling the function captured before the switch.
+    act(() => firstMarkEmailVerified!(1))
+    expect(screen.getByTestId('email').textContent).toBe('bob@example.com')
+    expect(screen.getByTestId('verified').textContent).toBe('false')
+    expect(JSON.parse(localStorage.getItem('user')!)).toMatchObject({ id: 2, isEmailVerified: false })
+
+    // The same stale function still works for the user who is signed in now.
+    act(() => firstMarkEmailVerified!(2))
+    expect(screen.getByTestId('verified').textContent).toBe('true')
+  })
+
+  it('marks the signed-in user verified when the verified account is theirs', async () => {
+    localStorage.setItem('token', 'tok123')
+    localStorage.setItem('user', JSON.stringify(unverifiedUser)) // id 1
+    renderAuthProvider()
+    await waitFor(() => expect(screen.getByTestId('verified').textContent).toBe('false'))
+
+    act(() => screen.getByText('verify user 1').click())
+
+    await waitFor(() => expect(screen.getByTestId('verified').textContent).toBe('true'))
+    expect(JSON.parse(localStorage.getItem('user')!).isEmailVerified).toBe(true)
+  })
+
+  it("leaves the signed-in user unverified when the link verified someone else's account", async () => {
+    // Signed in as user 1, but the token belonged to user 2 (or the session switched
+    // to user 1 while user 2's request was in flight). The server verified user 2 only.
+    localStorage.setItem('token', 'tok123')
+    localStorage.setItem('user', JSON.stringify(unverifiedUser)) // id 1
+    renderAuthProvider()
+    await waitFor(() => expect(screen.getByTestId('verified').textContent).toBe('false'))
+
+    act(() => screen.getByText('verify user 2').click())
+
+    expect(screen.getByTestId('verified').textContent).toBe('false')
+    expect(JSON.parse(localStorage.getItem('user')!).isEmailVerified).toBe(false)
+  })
+})
 
 describe('AuthContext — cross-tab storage sync', () => {
   beforeEach(() => {

@@ -544,7 +544,7 @@ public class AuthServiceTests : IDisposable
 
     // ─── VerifyEmail ───────────────────────────────────────────────────────
     [Fact]
-    public async Task VerifyEmailAsync_WithValidToken_ReturnsTrueAndSetsEmailVerified()
+    public async Task VerifyEmailAsync_WithValidToken_ReturnsUserIdAndSetsEmailVerified()
     {
         // Arrange
         var company = CreateAndSaveActiveCompany();
@@ -558,8 +558,8 @@ public class AuthServiceTests : IDisposable
         // Act
         var result = await _sut.VerifyEmailAsync(rawToken);
 
-        // Assert
-        result.Should().BeTrue();
+        // Assert: the id of the account the token belongs to
+        result.Should().Be(user.Id);
         var updated = await _context.Users.FindAsync(user.Id);
         updated!.IsEmailVerified.Should().BeTrue();
         updated.EmailVerificationToken.Should().BeNull();
@@ -567,7 +567,7 @@ public class AuthServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task VerifyEmailAsync_WithExpiredToken_ReturnsFalse()
+    public async Task VerifyEmailAsync_WithExpiredToken_ReturnsNull()
     {
         // Arrange
         var company = CreateAndSaveActiveCompany();
@@ -581,19 +581,19 @@ public class AuthServiceTests : IDisposable
         var result = await _sut.VerifyEmailAsync(rawToken);
 
         // Assert
-        result.Should().BeFalse();
+        result.Should().BeNull();
         var updated = await _context.Users.FindAsync(user.Id);
         updated!.IsEmailVerified.Should().BeFalse();
     }
 
     [Fact]
-    public async Task VerifyEmailAsync_WithInvalidToken_ReturnsFalse()
+    public async Task VerifyEmailAsync_WithInvalidToken_ReturnsNull()
     {
         // Act
         var result = await _sut.VerifyEmailAsync("completely-invalid-token");
 
         // Assert
-        result.Should().BeFalse();
+        result.Should().BeNull();
     }
 
     // ─── ResendVerificationEmail ──────────────────────────────────────────

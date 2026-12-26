@@ -9,6 +9,7 @@ using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.HttpOverrides;
 using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -73,29 +74,26 @@ builder.Services.AddScoped<IPlatformAdminService, PlatformAdminService>();
 // Register Background Services
 builder.Services.AddHostedService<DocumentCleanupService>();
 
-// Rate Limiting — auth endpoints: 10 req/min; global: 100 req/min
+// Rate Limiting, per client IP — auth endpoints: 10 req/min; global: 100 req/min
 // Disabled in Testing environment to avoid 429s in integration tests
 var isTesting = builder.Environment.IsEnvironment("Testing");
 builder.Services.AddRateLimiter(options =>
 {
-    options.AddFixedWindowLimiter("auth", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = isTesting ? int.MaxValue : 10;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = isTesting ? int.MaxValue : 0;
-    });
-
-    options.AddFixedWindowLimiter("global", limiterOptions =>
-    {
-        limiterOptions.PermitLimit = isTesting ? int.MaxValue : 100;
-        limiterOptions.Window = TimeSpan.FromMinutes(1);
-        limiterOptions.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-        limiterOptions.QueueLimit = isTesting ? int.MaxValue : 5;
-    });
-
+    options.AddPolicy("auth", context => PerIpLimiter(context, permitLimit: 10, queueLimit: 0));
+    options.AddPolicy("global", context => PerIpLimiter(context, permitLimit: 100, queueLimit: 5));
     options.RejectionStatusCode = 429;
 });
+
+RateLimitPartition<string> PerIpLimiter(HttpContext context, int permitLimit, int queueLimit) =>
+    RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = isTesting ? int.MaxValue : permitLimit,
+            Window = TimeSpan.FromMinutes(1),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = isTesting ? int.MaxValue : queueLimit,
+        });
 
 // Response Compression
 builder.Services.AddResponseCompression(options =>
@@ -185,6 +183,21 @@ if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
     app.UseSwaggerUI();
+}
+
+// App Service's front end proxies every request, so read the client IP from
+// X-Forwarded-For, first so logging and the rate limiter see it. Only there: anywhere
+// else callers can reach Kestrel directly and fake the header. Trust lists are cleared
+// because App Service has no fixed proxy range; ForwardLimit stays 1, so only the entry
+// the front end appended is used. Skipped when ASPNETCORE_FORWARDEDHEADERS_ENABLED already
+// added this middleware: a second pass would read the next, client-supplied entry.
+if (!string.IsNullOrEmpty(app.Configuration["WEBSITE_SITE_NAME"])
+    && !app.Configuration.GetValue<bool>("FORWARDEDHEADERS_ENABLED"))
+{
+    var forwardedHeaders = new ForwardedHeadersOptions { ForwardedHeaders = ForwardedHeaders.XForwardedFor };
+    forwardedHeaders.KnownIPNetworks.Clear();
+    forwardedHeaders.KnownProxies.Clear();
+    app.UseForwardedHeaders(forwardedHeaders);
 }
 
 app.UseSerilogRequestLogging();

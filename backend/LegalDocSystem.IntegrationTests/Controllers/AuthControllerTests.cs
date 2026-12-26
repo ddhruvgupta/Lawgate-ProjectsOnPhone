@@ -487,7 +487,7 @@ public class AuthControllerTests : IAsyncLifetime
     // ─── VerifyEmail ───────────────────────────────────────────────────────
 
     [Fact]
-    public async Task VerifyEmail_WithValidToken_Returns200()
+    public async Task VerifyEmail_WithValidToken_Returns200WithVerifiedUserId()
     {
         // Arrange: inject a known verification token
         const string rawToken = "integration-test-verify-token";
@@ -498,14 +498,27 @@ public class AuthControllerTests : IAsyncLifetime
             u.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
         });
 
-        // Act
-        var response = await _client.PostAsJsonAsync("/api/auth/verify-email", new
+        try
         {
-            token = rawToken
-        });
+            // Act
+            var response = await _client.PostAsJsonAsync("/api/auth/verify-email", new
+            {
+                token = rawToken
+            });
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+            // Assert: the response names the account that was verified
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var owner = await GetUserFromDbAsync("owner@test.com");
+            owner.IsEmailVerified.Should().BeTrue();
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            doc.RootElement.GetProperty("success").GetBoolean().Should().BeTrue();
+            doc.RootElement.GetProperty("data").GetProperty("userId").GetInt32().Should().Be(owner.Id);
+        }
+        finally
+        {
+            // Shared owner: leave it verified even if the call failed (see ResendVerification test).
+            await UpdateUserAsync("owner@test.com", u => u.IsEmailVerified = true);
+        }
     }
 
     [Fact]
@@ -528,15 +541,23 @@ public class AuthControllerTests : IAsyncLifetime
     {
         // Ensure user is not yet verified
         await UpdateUserAsync("owner@test.com", u => u.IsEmailVerified = false);
-
-        // Act
-        var response = await _client.PostAsJsonAsync("/api/auth/resend-verification", new
+        try
         {
-            email = "owner@test.com"
-        });
+            // Act
+            var response = await _client.PostAsJsonAsync("/api/auth/resend-verification", new
+            {
+                email = "owner@test.com"
+            });
 
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+            // Assert
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+        finally
+        {
+            // The owner is shared by every test in the collection, and unverified users
+            // can't log in: put it back, or later tests that log in as the owner get 401.
+            await UpdateUserAsync("owner@test.com", u => u.IsEmailVerified = true);
+        }
     }
 
     [Fact]
