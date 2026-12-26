@@ -126,6 +126,10 @@ namespace LegalDocSystem.Infrastructure.Services
             if (document == null) throw new KeyNotFoundException("Document not found");
             if (document.UploadedByUserId != userId) throw new UnauthorizedAccessException();
 
+            // Already counted: checking the file again could only put the storage total out of step.
+            if (document.Status == DocumentStatus.Active)
+                return MapToDto(document, document.UploadedBy.FirstName + " " + document.UploadedBy.LastName);
+
             // Verification Layer 3: Check actual blob size in Azure
             _logger.LogInformation("ConfirmUpload: checking blob container={Container} path={Path}",
                 document.BlobContainerName, document.BlobStoragePath);
@@ -138,10 +142,14 @@ namespace LegalDocSystem.Infrastructure.Services
             // Check if user cheated on size
             if (actualSize > document.FileSizeBytes)
             {
-                // Delete the malicious blob
-                await _blobStorageService.DeleteAsync(document.BlobStoragePath, document.BlobContainerName);
-                document.Status = DocumentStatus.Failed;
-                await _context.SaveChangesAsync();
+                // Delete the malicious blob, unless a parallel confirm has already accepted and counted the document
+                var failed = await _context.Documents
+                    .Where(d => d.Id == documentId && d.Status != DocumentStatus.Active)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(d => d.Status, DocumentStatus.Failed)
+                        .SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
+                if (failed == 1)
+                    await _blobStorageService.DeleteAsync(document.BlobStoragePath, document.BlobContainerName);
                 throw new InvalidOperationException("Uploaded file exceeds the requested size limit. File deleted.");
             }
 
@@ -151,19 +159,24 @@ namespace LegalDocSystem.Infrastructure.Services
                 { "Status", "Confirmed" }
             });
             
-            await InTransactionAsync(async () =>
+            var strategy = _context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteInTransactionAsync(async () =>
             {
                 // Only the request that activates the document counts it, so a repeated confirm can't add it twice.
                 // The actual size may be slightly smaller than declared; we accept it.
                 var activated = await _context.Documents
-                    .Where(d => d.Id == documentId && d.Status != DocumentStatus.Active)
+                    .Where(d => d.Id == documentId && d.Status == DocumentStatus.Pending)
                     .ExecuteUpdateAsync(s => s
                         .SetProperty(d => d.Status, DocumentStatus.Active)
                         .SetProperty(d => d.FileSizeBytes, actualSize)
                         .SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
                 if (activated == 1) await ChangeStorageUsedAsync(document.UploadedBy.CompanyId, actualSize);
-            });
+            }, () => _context.Documents.AnyAsync(d => d.Id == documentId && d.Status == DocumentStatus.Active));
+
+            // Another request may have deleted or failed the document meanwhile.
             await _context.Entry(document).ReloadAsync();
+            if (_context.Entry(document).State == EntityState.Detached) throw new KeyNotFoundException("Document not found");
+            if (document.Status != DocumentStatus.Active) throw new InvalidOperationException("This upload has failed. Please upload the file again.");
 
             return MapToDto(document, document.UploadedBy.FirstName + " " + document.UploadedBy.LastName);
         }
@@ -224,18 +237,21 @@ namespace LegalDocSystem.Infrastructure.Services
             if (document.UploadedByUserId != userId && !isAdminOrOwner)
                 throw new UnauthorizedAccessException("Only the uploader, an admin, or a company owner can delete this document");
 
-            await InTransactionAsync(async () =>
+            var row = _context.Documents.Where(d => d.Id == documentId);
+            var strategy = _context.Database.CreateExecutionStrategy();
+            await strategy.ExecuteInTransactionAsync(async () =>
             {
-                // No row means another request deleted or confirmed it after we read it.
-                var deleted = await _context.Documents
-                    .Where(d => d.Id == documentId && d.Status == document.Status)
-                    .ExecuteDeleteAsync();
-                if (deleted == 0) throw new KeyNotFoundException("Document not found");
+                // Updating the row locks it, so a confirm can't change its status or size before we delete it.
+                var locked = await row.ExecuteUpdateAsync(s => s.SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
+                if (locked == 0) throw new KeyNotFoundException("Document not found");
+                var current = await row.Select(d => new { d.Status, d.FileSizeBytes }).SingleAsync();
+
+                await row.ExecuteDeleteAsync();
 
                 // Only confirmed uploads were added to the total.
-                if (document.Status == DocumentStatus.Active)
-                    await ChangeStorageUsedAsync(document.UploadedBy.CompanyId, -document.FileSizeBytes);
-            });
+                if (current.Status == DocumentStatus.Active)
+                    await ChangeStorageUsedAsync(document.UploadedBy.CompanyId, -current.FileSizeBytes);
+            }, async () => !await row.AnyAsync());
 
             // The file goes last: a failed database change must never leave a listed document without its file.
             try
@@ -248,15 +264,6 @@ namespace LegalDocSystem.Infrastructure.Services
                     documentId, document.BlobContainerName, document.BlobStoragePath);
             }
         }
-
-        // The connection retries on failure, so a transaction has to run inside its execution strategy.
-        private Task InTransactionAsync(Func<Task> work) =>
-            _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
-            {
-                await using var transaction = await _context.Database.BeginTransactionAsync();
-                await work();
-                await transaction.CommitAsync();
-            });
 
         // The database does the maths, so parallel requests can't overwrite each other's change.
         private Task ChangeStorageUsedAsync(int companyId, long bytes) =>

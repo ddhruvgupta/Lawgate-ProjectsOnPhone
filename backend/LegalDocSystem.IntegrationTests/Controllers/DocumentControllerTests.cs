@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -7,9 +8,13 @@ using FluentAssertions;
 using LegalDocSystem.Application.Interfaces;
 using LegalDocSystem.Domain.Enums;
 using LegalDocSystem.Infrastructure.Data;
+using LegalDocSystem.Infrastructure.Services;
 using LegalDocSystem.IntegrationTests.Infrastructure;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Xunit;
 
 namespace LegalDocSystem.IntegrationTests.Controllers;
@@ -25,6 +30,9 @@ internal sealed class FakeBlobStorageService : IBlobStorageService
     public ConcurrentBag<string> ConfirmedBlobs { get; } = new();
 
     public bool FailDeletes { get; set; }
+
+    /// <summary>Runs in the middle of a confirm, to force a race.</summary>
+    public Func<Task>? DuringConfirm { get; set; }
 
     public bool HasBlob(string path) => _blobs.ContainsKey(path);
 
@@ -62,10 +70,23 @@ internal sealed class FakeBlobStorageService : IBlobStorageService
     public Task EnsureContainerExistsAsync(string containerName)
         => Task.CompletedTask;
 
-    public Task SetBlobTagsAsync(string fileName, string containerName, IDictionary<string, string> tags)
+    public async Task SetBlobTagsAsync(string fileName, string containerName, IDictionary<string, string> tags)
     {
+        if (DuringConfirm != null) await DuringConfirm();
         if (tags.TryGetValue("Status", out var status) && status == "Confirmed") ConfirmedBlobs.Add(fileName);
-        return Task.CompletedTask;
+    }
+}
+
+/// <summary>Reports the first commit as a lost connection, after the database has saved it.</summary>
+internal sealed class LostCommitReply : DbTransactionInterceptor
+{
+    private bool _done;
+
+    public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+    {
+        if (_done) return Task.CompletedTask;
+        _done = true;
+        throw new TimeoutException("Connection lost while committing");
     }
 }
 
@@ -405,6 +426,10 @@ public class DocumentControllerTests : IAsyncLifetime
     private Task<long> StorageUsedAsync()
         => WithDbAsync(db => db.Users.Where(u => u.Email == "owner@test.com").Select(u => u.Company.StorageUsedBytes).SingleAsync());
 
+    private Task SetStorageUsedAsync(long bytes)
+        => WithDbAsync(db => db.Companies.Where(c => c.Users.Any(u => u.Email == "owner@test.com"))
+            .ExecuteUpdateAsync(s => s.SetProperty(c => c.StorageUsedBytes, bytes)));
+
     private async Task<(int Id, string Blob)> UploadAsync(int projectId, long size, bool confirm = true)
     {
         var response = await _client.PostAsJsonAsync("/api/documents/upload-url", UploadUrlPayload(projectId, size: size));
@@ -485,12 +510,18 @@ public class DocumentControllerTests : IAsyncLifetime
     public async Task DeleteDocument_StorageTotalNeverGoesNegative()
     {
         var projectId = await GetProjectIdAsync();
+        var before = await StorageUsedAsync();
         var (id, _) = await UploadAsync(projectId, 1000);
-        await WithDbAsync(db => db.Companies.ExecuteUpdateAsync(s => s.SetProperty(c => c.StorageUsedBytes, 10)));
-
-        (await _client.DeleteAsync($"/api/documents/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
-
-        (await StorageUsedAsync()).Should().Be(0);
+        await SetStorageUsedAsync(10);
+        try
+        {
+            (await _client.DeleteAsync($"/api/documents/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            (await StorageUsedAsync()).Should().Be(0);
+        }
+        finally
+        {
+            await SetStorageUsedAsync(before); // the database is shared with the other tests
+        }
     }
 
     [Fact]
@@ -522,6 +553,98 @@ public class DocumentControllerTests : IAsyncLifetime
         (await _client.DeleteAsync($"/api/documents/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         (await _client.GetAsync($"/api/documents/{id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await StorageUsedAsync()).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task ConfirmUpload_LargerThanDeclared_FailsAndRemovesTheFile()
+    {
+        var projectId = await GetProjectIdAsync();
+        var before = await StorageUsedAsync();
+        var (id, blob) = await UploadAsync(projectId, 1000, confirm: false);
+        _fakeBlob.SeedBlob(blob, 5000);
+
+        var response = await _client.PostAsync($"/api/documents/{id}/confirm", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _fakeBlob.HasBlob(blob).Should().BeFalse();
+        (await WithDbAsync(db => db.Documents.SingleAsync(d => d.Id == id))).Status.Should().Be(DocumentStatus.Failed);
+        (await StorageUsedAsync()).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task ConfirmUpload_AgainAfterTheFileGrew_KeepsTheCountedDocument()
+    {
+        var projectId = await GetProjectIdAsync();
+        var before = await StorageUsedAsync();
+        var (id, blob) = await UploadAsync(projectId, 1000);
+        _fakeBlob.SeedBlob(blob, 5000); // the upload link still works for a while
+
+        (await _client.PostAsync($"/api/documents/{id}/confirm", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await StorageUsedAsync()).Should().Be(before + 1000);
+        (await _client.DeleteAsync($"/api/documents/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await StorageUsedAsync()).Should().Be(before);
+    }
+
+    [Theory]
+    [InlineData(false, HttpStatusCode.NotFound)]
+    [InlineData(true, HttpStatusCode.BadRequest)]
+    public async Task ConfirmUpload_WhenDeletedOrFailedMeanwhile_IsRefused(bool failed, HttpStatusCode expected)
+    {
+        var projectId = await GetProjectIdAsync();
+        var before = await StorageUsedAsync();
+        var (id, _) = await UploadAsync(projectId, 1000, confirm: false);
+        _fakeBlob.DuringConfirm = () => WithDbAsync(db =>
+        {
+            var row = db.Documents.Where(d => d.Id == id);
+            return failed
+                ? row.ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, DocumentStatus.Failed))
+                : row.ExecuteDeleteAsync();
+        });
+
+        (await _client.PostAsync($"/api/documents/{id}/confirm", null)).StatusCode.Should().Be(expected);
+
+        (await StorageUsedAsync()).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task DeleteDocument_WhileItIsBeingConfirmed_AlwaysDeletes()
+    {
+        var projectId = await GetProjectIdAsync();
+        var before = await StorageUsedAsync();
+        for (var round = 0; round < 5; round++)
+        {
+            var docs = new List<(int Id, string Blob)>();
+            for (var i = 0; i < 4; i++) docs.Add(await UploadAsync(projectId, 1000, confirm: false));
+
+            var confirms = docs.Select(d => _client.PostAsync($"/api/documents/{d.Id}/confirm", null)).ToList();
+            var deletes = await Task.WhenAll(docs.Select(d => _client.DeleteAsync($"/api/documents/{d.Id}")));
+            await Task.WhenAll(confirms);
+
+            deletes.Should().OnlyContain(r => r.StatusCode == HttpStatusCode.NoContent);
+        }
+        (await StorageUsedAsync()).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task DeleteDocument_WhenTheCommitReplyIsLost_StillRemovesTheFileOnce()
+    {
+        var projectId = await GetProjectIdAsync();
+        await UploadAsync(projectId, 5000); // room for a second subtraction to show
+        var before = await StorageUsedAsync();
+        var (id, blob) = await UploadAsync(projectId, 1000);
+        var (connection, ownerId) = await WithDbAsync(async db =>
+            (db.Database.GetConnectionString(), (await db.Users.SingleAsync(u => u.Email == "owner@test.com")).Id));
+        await using var context = new ApplicationDbContext(new DbContextOptionsBuilder<ApplicationDbContext>()
+            .UseNpgsql(connection, npgsql => npgsql.EnableRetryOnFailure(3))
+            .AddInterceptors(new LostCommitReply())
+            .Options);
+        var service = new DocumentService(context, _fakeBlob, NullLogger<DocumentService>.Instance, Options.Create(new UploadOptions()));
+
+        await service.DeleteDocumentAsync(id, ownerId);
+
+        _fakeBlob.HasBlob(blob).Should().BeFalse();
         (await StorageUsedAsync()).Should().Be(before);
     }
 }

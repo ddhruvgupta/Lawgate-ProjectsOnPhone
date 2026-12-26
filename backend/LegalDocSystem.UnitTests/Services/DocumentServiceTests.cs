@@ -14,7 +14,7 @@ using Xunit;
 
 namespace LegalDocSystem.UnitTests.Services;
 
-/// <summary>Successful confirms and deletes need a real database: see DocumentControllerTests.</summary>
+/// <summary>Confirms and deletes that change data need a real database: see DocumentControllerTests.</summary>
 public class DocumentServiceTests : IDisposable
 {
     private readonly ApplicationDbContext _context;
@@ -260,23 +260,6 @@ public class DocumentServiceTests : IDisposable
 
         var act = async () => await _sut.ConfirmUploadAsync(doc.Id, _ownerId);
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not found in storage*");
-    }
-
-    [Fact]
-    public async Task ConfirmUploadAsync_WhenUploadedSizeExceedsDeclaration_DeletesBlobAndThrows()
-    {
-        const long declaredSize = 500L;
-        const long actualSize = 5000L; // larger than declared
-        var doc = SeedPendingDocument(sizeBytes: declaredSize);
-        _blob.GetBlobSizeAsync(doc.BlobStoragePath, doc.BlobContainerName).Returns(actualSize);
-
-        var act = async () => await _sut.ConfirmUploadAsync(doc.Id, _ownerId);
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*exceeds the requested size*");
-
-        await _blob.Received(1).DeleteAsync(doc.BlobStoragePath, doc.BlobContainerName);
-
-        var updated = await _context.Documents.FindAsync(doc.Id);
-        updated!.Status.Should().Be(DocumentStatus.Failed);
     }
 
     [Fact]
