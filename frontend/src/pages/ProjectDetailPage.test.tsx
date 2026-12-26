@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -400,6 +400,22 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => {
       expect(mockApiService.getDownloadUrl).toHaveBeenCalledWith(sampleDocument.id, true)
     })
+  })
+
+  it('downloads in a hidden frame and shows a toast if storage returns an error page', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    mockApiService.getDownloadUrl.mockResolvedValue('https://fake.blob/brief.pdf?sas=read')
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Download'))
+
+    const frame = await screen.findByTitle('Document download')
+    expect(frame).toHaveAttribute('src', 'https://fake.blob/brief.pdf?sas=read')
+    expect(mockShowToast).not.toHaveBeenCalled()
+
+    fireEvent.load(frame)
+    expect(mockShowToast).toHaveBeenCalledWith('Failed to download document', 'error')
+    expect(screen.queryByTitle('Document download')).not.toBeInTheDocument()
   })
 
   it('shows error toast when download fails', async () => {
