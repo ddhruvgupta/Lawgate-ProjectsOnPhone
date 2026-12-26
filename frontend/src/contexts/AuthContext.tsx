@@ -1,5 +1,4 @@
 import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { isAxiosError } from 'axios';
 import { apiService, SESSION_KEY } from '../services/api';
 import type { AuthContextType, User, RegisterRequest } from '../types/auth';
 
@@ -14,25 +13,25 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // Restore the session on mount, and follow login, logout and email verification in
   // other tabs: they change the marker, which fires 'storage' here.
   useEffect(() => {
-    const clear = () => {
-      apiService.clearSession();
-      setToken(null);
-      setUser(null);
-    };
     const restore = () =>
       apiService
         .refreshSession()
-        .catch((error: unknown) => {
-          // Keep the marker on a network error or 5xx, so a reload can try again.
-          if (isAxiosError(error) && error.response?.status === 401) clear();
+        .catch(() => {
+          // The marker changed but we can't tell whose session it is now, so stop showing the old one.
+          setToken(null);
+          setUser(null);
         })
         .finally(() => setIsLoading(false));
     const handleStorage = (e: StorageEvent) => {
       if (e.key !== SESSION_KEY) return;
-      if (e.newValue === null) {
-        clear();
-        apiService.endSession();
-      } else restore();
+      // Read the marker now: the event may be old, and another tab may have signed in since.
+      if (localStorage.getItem(SESSION_KEY) === null) apiService.leaveSession();
+      else restore();
+    };
+
+    // The Back button can bring back a page as it was, with the data of someone who has signed out.
+    const handlePageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload();
     };
 
     apiService.onSessionRefreshed = (session) => {
@@ -40,11 +39,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       setUser(session.user);
     };
     window.addEventListener('storage', handleStorage);
+    window.addEventListener('pageshow', handlePageShow);
     if (localStorage.getItem(SESSION_KEY) !== null) restore();
 
     return () => {
       apiService.onSessionRefreshed = null;
       window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('pageshow', handlePageShow);
     };
   }, []);
 
@@ -107,8 +108,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // user rather than a stale one.
   const markEmailVerified = (userId: number) => {
     setUser((prev) => (prev?.id === userId ? { ...prev, isEmailVerified: true } : prev));
-    // Other tabs re-read the user from the server.
-    if (localStorage.getItem(SESSION_KEY) !== null) localStorage.setItem(SESSION_KEY, String(Date.now()));
+    apiService.notifyUserChanged();
   };
 
   const value: AuthContextType = {

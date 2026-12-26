@@ -19,9 +19,9 @@ public class RateLimitPolicyTests
     public RateLimitPolicyTests(TestWebAppFactory factory) => _factory = factory;
 
     [Theory]
-    [InlineData("api/Auth/login", "auth")]
-    [InlineData("api/Auth/forgot-password", "auth")]
-    [InlineData("api/Auth/refresh", "global")]
+    [InlineData("api/auth/login", "auth")]
+    [InlineData("api/auth/forgot-password", "auth")]
+    [InlineData("api/auth/refresh", "global")]
     [InlineData("api/Projects", "global")]
     public void Endpoint_UsesPolicy(string route, string policy)
     {

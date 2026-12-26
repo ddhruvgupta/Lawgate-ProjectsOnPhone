@@ -6,8 +6,8 @@ import type { User } from '../types/auth'
 
 const apiService = vi.hoisted(() => ({
   refreshSession: vi.fn(),
-  clearSession: vi.fn(),
-  endSession: vi.fn(),
+  leaveSession: vi.fn(),
+  notifyUserChanged: vi.fn(),
   logout: vi.fn(),
   onSessionRefreshed: null as ((session: { token: string; user: User }) => void) | null,
 }))
@@ -112,17 +112,14 @@ describe('AuthContext — restoring the session', () => {
     expect(apiService.refreshSession).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [401, 1],
-    [503, 0],
-  ])('on a %i, forgets the session %i time(s)', async (status, times) => {
+  it.each([401, 503])('stops loading but keeps the marker on a %i', async (status) => {
     localStorage.setItem('session', '1')
     serverSession({ status })
     renderAuthProvider()
 
     await waitFor(() => expect(text('loading')).toBe('false'))
     expect(text('authenticated')).toBe('false')
-    expect(apiService.clearSession).toHaveBeenCalledTimes(times)
+    expect(localStorage.getItem('session')).toBe('1')
   })
 })
 
@@ -165,7 +162,7 @@ describe('AuthContext — markEmailVerified', () => {
   it('marks the signed-in user verified and tells other tabs', () => {
     act(() => screen.getByText('verify user 1').click())
     expect(text('verified')).toBe('true')
-    expect(localStorage.getItem('session')).not.toBe('1')
+    expect(apiService.notifyUserChanged).toHaveBeenCalledOnce()
   })
 
   it("leaves the signed-in user unverified when the link verified someone else's account", () => {
@@ -189,10 +186,43 @@ describe('AuthContext — cross-tab sync', () => {
     await waitFor(() => expect(text('authenticated')).toBe('true'))
 
     otherTabSets(null)
-    expect(text('authenticated')).toBe('false')
-    expect(text('email')).toBe('null')
     // Reloads the page, which drops the cached data of the user who left.
-    expect(apiService.endSession).toHaveBeenCalledOnce()
+    expect(apiService.leaveSession).toHaveBeenCalledOnce()
+  })
+
+  it('stops showing the old user when the new session cannot be read', async () => {
+    localStorage.setItem('session', '1')
+    serverSession(verifiedUser)
+    renderAuthProvider()
+    await waitFor(() => expect(text('authenticated')).toBe('true'))
+
+    serverSession({ status: 503 })
+    otherTabSets('2')
+    await waitFor(() => expect(text('authenticated')).toBe('false'))
+    expect(text('email')).toBe('null')
+  })
+
+  it('reloads a page that the Back button brought back', () => {
+    const reload = vi.fn()
+    vi.stubGlobal('location', { reload })
+    renderAuthProvider()
+    const show = (persisted: boolean) => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted }))
+    show(false)
+    expect(reload).not.toHaveBeenCalled()
+    show(true)
+    expect(reload).toHaveBeenCalledOnce()
+    vi.unstubAllGlobals()
+  })
+
+  it('follows the newer sign-in when a sign-out event arrives late', async () => {
+    renderAuthProvider()
+    serverSession(verifiedUser)
+    localStorage.setItem('session', '2')
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'session', newValue: null }))
+    })
+    await waitFor(() => expect(text('authenticated')).toBe('true'))
+    expect(apiService.leaveSession).not.toHaveBeenCalled()
   })
 
   it('ignores storage events for unrelated keys', () => {

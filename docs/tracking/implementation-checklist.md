@@ -148,7 +148,7 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Testing Setup
 - [x] Setup backend unit tests (xUnit) — 105 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 134 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 145 tests, all passing
 - [x] Create sample tests
 - [x] Setup integration tests — 88 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (88), frontend type-check + lint + unit tests (125) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (88), frontend type-check + lint + unit tests (145) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
@@ -252,7 +252,7 @@ To recreate them, add in **GitHub → Settings → Secrets and variables → Act
 From the [2026-05-09 SDET run](../testing/sdet-test-results-2026-05-09.md), re-checked against the code on 2026-12-26:
 
 - [x] **SEC-001 (critical)** — refresh token is now in an `HttpOnly` cookie and the access token only in memory
-- [ ] **SEC-002 (critical)** — access token lifetime is 15 minutes in code and Bicep, but the live App Service setting `Jwt__ExpiryMinutes` = 1440 overrides it. Set it to 15 after the SEC-001 fix is deployed
+- [x] **SEC-002 (critical)** — access tokens last 15 minutes; confirmed on a live token after setting `Jwt__ExpiryMinutes` to 15 on the App Service (2026-12-26)
 - [x] **SEC-003 (high)** — user object is no longer stored in `localStorage`; it is fetched on page load
 - [ ] Refresh cookie is `SameSite=None; Partitioned` because the frontend and API are on different sites. Move both to one custom domain and switch to `Strict`; until then, browsers that block third-party cookies and lack `Partitioned` support ask for a sign-in after every reload
 - [ ] **UI-002 (medium)** — "Add Team Member" modal can overflow small screens (fixed for "New Project")
@@ -378,6 +378,7 @@ Found while updating this checklist:
 
 **Recently Completed** (December 2026 — PRs #52–#55):
 - Refresh token moved to an `HttpOnly` cookie, one session per device, server-side sign-out, 15-minute access tokens (PR #55)
+- Cross-tab session fixes: no cached data left for the next user, one tab's failed refresh no longer signs out the others
 - Upload links no longer written to the logs (PR #54)
 - Invited users get one email; its "Accept Invitation" button verifies the address, and the link lasts 7 days
 - `/resend-verification` works for signed-out users
@@ -431,8 +432,7 @@ Found while updating this checklist:
 
 **Next Steps**:
 1. Run the unticked checks under "Post-Deployment Verification"
-2. Finish SEC-002: set `Jwt__ExpiryMinutes` to 15 on the live App Service
-3. Decide on and schedule the PR #51 cutover
+2. Decide on and schedule the PR #51 cutover
 
 ---
 
