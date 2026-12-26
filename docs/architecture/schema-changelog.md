@@ -111,6 +111,27 @@ Enables the full forgot-password / reset-password / verify-email / resend-verifi
 
 ---
 
+## Migrations Flattened (2026-04-26)
+
+No schema change. The migrations for versions 1.0 – 1.6 above were replaced by a single one, so their names no longer exist in the repo.
+
+### Migration
+`20260426191834_InitialCreate`
+
+---
+
+## Version 1.7.0 - Performance Indexes (2026-04-30)
+
+### Indexes Added
+- **ix_documents_project_status** — Documents (`ProjectId`, `Status`)
+- **ix_auditlogs_company_entity** — AuditLogs (`CompanyId`, `EntityType`)
+- **ix_users_refreshtoken** — Users (`RefreshToken`), only where not null
+
+### Migration
+`20260430123342_AddPerformanceIndexes`
+
+---
+
 ### Template for New Entries
 ```markdown
 ## Version X.Y.Z - Feature Name (YYYY-MM-DD)

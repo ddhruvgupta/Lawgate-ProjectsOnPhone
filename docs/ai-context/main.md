@@ -228,12 +228,12 @@ Azure Key Vault > Secrets
 After running `recreate-database.ps1`:
 
 - **Admin User**
-  - Email: admin@lawgate.com
+  - Email: admin@demolawfirm.com
   - Password: Admin@123
   - Can access all endpoints
 
 - **Regular User**
-  - Email: user@lawgate.com
+  - Email: jane.doe@demolawfirm.com
   - Password: User@123
   - Limited permissions
 
@@ -331,7 +331,7 @@ npm install
 # Create .env.local with VITE_API_URL=http://localhost:5000/api
 npm run dev
 
-# 7. Login with admin@lawgate.com / Admin@123
+# 7. Login with admin@demolawfirm.com / Admin@123
 ```
 
 **Time to working system: ~15 minutes** (most of that is npm install!)
@@ -348,7 +348,7 @@ npm run dev
 ✅ Run `database/recreate-database.ps1` - always up to date!
 
 ### ❌ "I forgot the admin password"
-✅ Run recreate script - creates admin@lawgate.com / Admin@123
+✅ Run recreate script - creates admin@demolawfirm.com / Admin@123
 
 ### ❌ "Migrations are out of sync"
 ✅ `dotnet ef database update` applies all pending migrations
@@ -408,27 +408,9 @@ Push to main → Tests → Build → Deploy → Migrations → Health Check
 - Read replicas for database
 - Redis cache layer
 
-## Future Enhancements
+## Current Status and Next Steps
 
-### High Priority
-- [ ] Add comprehensive unit tests
-- [ ] Implement rate limiting
-- [ ] Add Redis caching layer
-- [ ] Set up Application Insights
-- [ ] Configure automated backups
-
-### Medium Priority
-- [ ] Add API versioning
-- [ ] Implement GraphQL endpoint
-- [ ] Add webhook system
-- [ ] Multi-tenant support
-- [ ] Advanced audit logging
-
-### Low Priority
-- [ ] Real-time notifications (SignalR)
-- [ ] Elasticsearch for search
-- [ ] Multi-region deployment
-- [ ] Mobile app (React Native)
+The app is live on Azure. What is done, open findings and next steps are tracked only in [`docs/tracking/implementation-checklist.md`](../tracking/implementation-checklist.md); check it before starting work.
 
 ## Remember for Next Session
 
@@ -472,6 +454,5 @@ Push to main → Tests → Build → Deploy → Migrations → Health Check
 
 ---
 
-**Last Updated**: 2026-01-11
-**Version**: 1.0.0
-**Status**: Ready for development
+**Last Updated**: 2026-12-26
+**Status**: Live in production

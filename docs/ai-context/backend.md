@@ -349,12 +349,5 @@ dotnet run --seed-data
 dotnet watch run
 ```
 
-## Next Steps (TODO)
-- [ ] Implement rate limiting middleware
-- [ ] Add Redis caching layer
-- [ ] Set up health checks with dependencies
-- [ ] Add API versioning
-- [ ] Implement audit logging middleware
-- [ ] Add comprehensive validation
-- [ ] Set up integration tests
-- [ ] Configure Application Insights
+## Next Steps
+Tracked in [`docs/tracking/implementation-checklist.md`](../tracking/implementation-checklist.md).

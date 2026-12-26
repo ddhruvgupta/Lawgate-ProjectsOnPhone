@@ -12,13 +12,16 @@ React 19 application with Vite, Tailwind CSS 4, TypeScript, and modern developme
 | `/forgot-password` | `ForgotPasswordPage` | Public | — |
 | `/reset-password` | `ResetPasswordPage` | Public | — |
 | `/verify-email` | `VerifyEmailPage` | Public | — |
+| `/resend-verification` | `ResendVerificationPage` | Public (signed in or not) | — |
 | `/dashboard` | `DashboardPage` | Required | All |
 | `/projects` | `ProjectsPage` | Required | All |
 | `/projects/:id` | `ProjectDetailPage` | Required | All |
+| `/documents` | `DocumentsPage` ("coming soon" placeholder) | Required | All |
 | `/team` | `TeamPage` | Required | Owner, Admin |
 | `/activity` | `ActivityPage` | Required | Owner, Admin |
 | `/admin` | `PlatformAdminPage` | Required | PlatformAdmin |
 | `/admin/companies/:id` | `PlatformCompanyDetailPage` | Required | PlatformAdmin |
+| `*` | `NotFoundPage` | Public | — |
 
 ## Components
 
@@ -26,6 +29,8 @@ React 19 application with Vite, Tailwind CSS 4, TypeScript, and modern developme
 |-----------|-------------|
 | `Layout` | Main app shell with sidebar navigation and dark mode toggle |
 | `ProtectedRoute` | Redirects unauthenticated users to `/login` |
+| `GuestRoute` | Redirects signed-in users from login, register and forgot-password to `/dashboard` |
+| `StorageBar` | Storage used vs. quota, subscription tier and trial days left |
 | `RoleGuard` | Renders children only for allowed roles (`allowedRoles` prop) |
 | `ErrorBoundary` | React error boundary wrapping all protected routes; shows retry/refresh UI |
 | `LoadingSkeleton` / `CardSkeleton` | Animated placeholder components for loading states |
@@ -36,7 +41,7 @@ React 19 application with Vite, Tailwind CSS 4, TypeScript, and modern developme
 
 | Context | Provider | Purpose |
 |---------|----------|---------|
-| `AuthContext` | `AuthProvider` | Auth state — user, login(), logout(), forgotPassword(), resetPassword(), token refresh |
+| `AuthContext` | `AuthProvider` | Auth state — user, login(), logout(), forgotPassword(), resetPassword(), markEmailVerified(userId), token refresh |
 | `ToastContext` | `ToastProvider` | Toast notification queue — show/dismiss |
 
 ## Project Structure
@@ -44,7 +49,7 @@ React 19 application with Vite, Tailwind CSS 4, TypeScript, and modern developme
 frontend/
 ├── src/
 │   ├── components/      # Layout, ProtectedRoute, RoleGuard, ErrorBoundary, LoadingSkeleton, ProjectStatusBadge, ToastContainer
-│   ├── pages/           # 12 page components (see routing table above)
+│   ├── pages/           # Page components (see routing table above)
 │   ├── services/        # api.ts (Axios instance + interceptors)
 │   ├── hooks/           # Custom React hooks
 │   ├── contexts/        # AuthContext, ToastContext

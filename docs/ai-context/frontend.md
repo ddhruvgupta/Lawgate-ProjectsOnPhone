@@ -539,12 +539,5 @@ npm install
 - Services in camelCase with 'service' suffix: `auth.service.ts`
 - Types in camelCase with 'types' suffix: `user.types.ts`
 
-## Next Steps (TODO)
-- [ ] Set up React Query for server state
-- [ ] Add error boundary component
-- [ ] Implement toast notifications
-- [ ] Add loading states for all async operations
-- [ ] Set up E2E tests with Playwright
-- [ ] Add analytics (Application Insights)
-- [ ] Implement internationalization (i18n)
-- [ ] Add PWA support (service worker, manifest)
+## Next Steps
+Tracked in [`docs/tracking/implementation-checklist.md`](../tracking/implementation-checklist.md).

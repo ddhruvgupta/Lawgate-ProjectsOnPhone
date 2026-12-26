@@ -34,7 +34,7 @@
 | [backend.md](architecture/backend.md) | Backend API — controllers, services, migrations, config |
 | [frontend.md](architecture/frontend.md) | Frontend — pages, components, routing, state management |
 | [database.md](architecture/database.md) | Database operations, recreation script, backup/restore |
-| [schema-changelog.md](architecture/schema-changelog.md) | Migration history (v1.0 – v1.4) |
+| [schema-changelog.md](architecture/schema-changelog.md) | Migration history (v1.0 – v1.7) |
 
 ### `testing/` — Testing
 | File | Description |
@@ -42,11 +42,13 @@
 | [testing.md](testing/testing.md) | Test suites overview and how to run them |
 | [testing-guide.md](testing/testing-guide.md) | Manual testing procedures for all major flows |
 | [test-results.md](testing/test-results.md) | Infrastructure validation test results |
+| [sdet-test-results-2026-05-09.md](testing/sdet-test-results-2026-05-09.md) | SDET run against production, with bugs found |
+| [tests/](tests/README.md) | Test specs per feature |
 
 ### `tracking/` — Progress
 | File | Description |
 |------|-------------|
-| [implementation-checklist.md](tracking/implementation-checklist.md) | Phase-by-phase checklist — **current phase: 7** |
+| [implementation-checklist.md](tracking/implementation-checklist.md) | Phase-by-phase checklist — **current phase: 8** |
 
 ### `ai-context/` — AI Agent Context Files
 > Deep context for AI agents — load the relevant file before starting work on that layer.
@@ -70,15 +72,13 @@
 
 ---
 
-## Project Status (as of 2026-04-04)
+## Project Status (as of 2026-12-26)
 
-```
-Backend   █████████████████████  98% — All core features + tests complete
-Frontend  ████████████████░░░░░  75% — Core pages done; enhancements pending
-Database  █████████████████████ 100% — Schema finalized (7 migrations)
-DevOps    ████████████░░░░░░░░░  55% — Docker ready; CI/CD and Azure pending
-```
+| Area | Status |
+|------|--------|
+| Backend | Core features live; versioning, tagging and project permission endpoints not built |
+| Frontend | Core pages live; firm-wide document library still a placeholder |
+| Database | PostgreSQL, 2 migrations; move to Azure SQL in draft (PR #51) |
+| DevOps | Live on Azure; CI and both deploy workflows run on push to `main` |
 
-**Currently in**: Phase 7 — Azure Deployment
-
-**Not started**: Phase 8 (CI/CD), Phase 9 (Production Launch)
+**Currently in**: Phase 8 — Production Launch. Open findings and next steps are in the [implementation checklist](tracking/implementation-checklist.md).
