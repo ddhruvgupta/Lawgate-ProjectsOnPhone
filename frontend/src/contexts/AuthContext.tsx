@@ -108,8 +108,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // user rather than a stale one.
   const markEmailVerified = (userId: number) => {
     setUser((prev) => (prev?.id === userId ? { ...prev, isEmailVerified: true } : prev));
-    // Other tabs re-read the user from the server.
-    if (localStorage.getItem(SESSION_KEY) !== null) localStorage.setItem(SESSION_KEY, String(Date.now()));
+    // Other tabs re-read the user from the server. Keeps the sign-in time, as it's the same session.
+    const marker = localStorage.getItem(SESSION_KEY);
+    if (marker !== null) localStorage.setItem(SESSION_KEY, `${marker.split('.')[0]}.${Date.now()}`);
   };
 
   const value: AuthContextType = {

@@ -142,6 +142,21 @@ describe('apiService session handling', () => {
     expect(location.href).toBe('/login')
   })
 
+  it('still logs out if an email was verified in another tab while the logout waited', async () => {
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (_name: string, run: () => Promise<unknown>) => {
+          localStorage.setItem(SESSION_KEY, '1.5') // markEmailVerified in the other tab
+          return run()
+        },
+      },
+    })
+    routes = { '/auth/logout': () => ({ status: 200 }) }
+    await apiService.logout()
+    expect(calls).toEqual(['/auth/logout'])
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
+  })
+
   it('holds back requests that change the cookie while another one runs', async () => {
     let queue: Promise<unknown> = Promise.resolve()
     const request = (_name: string, run: () => Promise<unknown>) => (queue = queue.then(run))

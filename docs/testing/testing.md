@@ -6,7 +6,7 @@
 |-------|-----------|----------|-------|
 | Backend unit tests | xUnit + EF Core InMemory | `backend/LegalDocSystem.UnitTests/` | 105 |
 | Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 88 |
-| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 142 |
+| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 143 |
 
 ---
 

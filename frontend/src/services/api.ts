@@ -6,6 +6,7 @@ import { config } from '../config';
 /**
  * localStorage marker that this browser has a session. Holds no token or user data: the refresh
  * token is in an HttpOnly cookie. Changing it tells other tabs to re-read the session.
+ * Format: sign-in time, then "." and a time if the user was updated since.
  */
 export const SESSION_KEY = 'session';
 
@@ -143,10 +144,11 @@ class ApiService {
   }
 
   async logout(): Promise<void> {
-    const marker = localStorage.getItem(SESSION_KEY);
+    const signInTime = () => localStorage.getItem(SESSION_KEY)?.split('.')[0];
+    const requestedFor = signInTime();
     await withAuthLock(async () => {
       // Another tab signed in while this waited: the cookie is now that session's, so leave it alone.
-      if (localStorage.getItem(SESSION_KEY) !== marker) return;
+      if (signInTime() !== requestedFor) return;
       await this.api.post('/auth/logout');
       localStorage.removeItem(SESSION_KEY);
     });

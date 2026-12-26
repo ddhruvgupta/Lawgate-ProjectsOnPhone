@@ -161,7 +161,7 @@ describe('AuthContext — markEmailVerified', () => {
   it('marks the signed-in user verified and tells other tabs', () => {
     act(() => screen.getByText('verify user 1').click())
     expect(text('verified')).toBe('true')
-    expect(localStorage.getItem('session')).not.toBe('1')
+    expect(localStorage.getItem('session')).toMatch(/^1\.\d+$/) // still the same sign-in
   })
 
   it("leaves the signed-in user unverified when the link verified someone else's account", () => {
