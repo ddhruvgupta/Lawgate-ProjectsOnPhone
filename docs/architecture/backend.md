@@ -18,8 +18,8 @@
 | Background services | ✅ Complete |
 | Database migrations (2, flattened) | ✅ Complete |
 | Development seed data | ✅ Complete |
-| Unit tests (102 passing) | ✅ Complete |
-| Integration tests (78 passing) | ✅ Complete |
+| Unit tests (105 passing) | ✅ Complete |
+| Integration tests (88 passing) | ✅ Complete |
 | Email verification / password reset | ✅ Complete |
 | Rate limiting | ✅ Complete |
 
@@ -105,8 +105,9 @@ dotnet test
 | Method | Path | Description | Auth Required |
 |--------|------|-------------|---------------|
 | POST | `/api/auth/register` | Register new company + owner | No |
-| POST | `/api/auth/login` | Login, returns access + refresh token | No |
-| POST | `/api/auth/refresh` | Refresh access token | No |
+| POST | `/api/auth/login` | Login; returns the access token and sets the refresh token cookie | No |
+| POST | `/api/auth/refresh` | New access token and refresh cookie, from the refresh cookie | Cookie |
+| POST | `/api/auth/logout` | End this browser's session and clear the cookie | Cookie |
 | POST | `/api/auth/validate` | Validate token | No |
 | GET | `/api/auth/me` | Get current authenticated user | Yes |
 | POST | `/api/auth/forgot-password` | Request password reset email | No |
@@ -187,7 +188,7 @@ All registered as **scoped** services in DI:
 | Service | Responsibility |
 |---------|---------------|
 | `JwtTokenService` | Create/validate JWT tokens, extract claims |
-| `AuthService` | Register, login, refresh token, email verify, password reset |
+| `AuthService` | Register, login, logout, refresh token, email verify, password reset |
 | `AcsEmailService` | Send transactional email via Azure Communication Services (Production) |
 | `ConsoleEmailService` | Log emails to console + `logs/emails/` files (Development) |
 | `AzureBlobStorageService` | Generate SAS upload/download URLs, delete blobs |
@@ -234,6 +235,7 @@ dotnet ef migrations script \
 |---|-----------|------|
 | 1 | `20260426191834_InitialCreate` — Full schema; replaces the 7 earlier migrations | 2026-04-26 |
 | 2 | `20260430123342_AddPerformanceIndexes` — Documents, AuditLogs and Users refresh token indexes | 2026-04-30 |
+| 3 | `20261226173040_AddUserSessions` — `UserSessions` (one per device) and their `RefreshTokens`; drops `Users.RefreshToken*` | 2026-12-26 |
 
 What each earlier migration did is in [schema-changelog.md](schema-changelog.md).
 
@@ -253,14 +255,18 @@ Host=localhost;Port=5432;Database=lawgate_db;Username=lawgate_user;Password=lawg
     "SecretKey": "",
     "Issuer": "LegalDocSystem",
     "Audience": "LegalDocSystemUsers",
-    "ExpiryMinutes": 1440
+    "ExpiryMinutes": 15
   }
 }
 ```
 
 `SecretKey` is intentionally empty in `appsettings.json`. Set it via user-secrets (dev) or Key Vault (prod). The API throws `InvalidOperationException` on startup if the key is missing.
 
-JWT access tokens expire after **24 hours**. Refresh tokens are stored hashed (SHA-256) in the database and rotated on every use.
+JWT access tokens expire after **15 minutes**. The `Jwt__ExpiryMinutes` App Service setting overrides this file in production.
+
+Refresh tokens last 7 days and are stored hashed (SHA-256) in `RefreshTokens`, grouped by `UserSessions`, one per signed-in device. Signing out deletes the session and with it every token it has. Each use issues a new one; the used one keeps working for 30 seconds, so two tabs refreshing together or an aborted reload don't sign the user out.
+
+The refresh token travels only in the `refresh_token` cookie: `HttpOnly; Secure; SameSite=None; Partitioned; Path=/api/auth`. `SameSite=None` is needed because the frontend (`azurestaticapps.net`) and API (`azurewebsites.net`) are different sites; switch to `Strict` once both are on one custom domain. The two endpoints that read the cookie, `/auth/refresh` and `/auth/logout`, return 400 without an `X-Requested-With` header, which other sites can't add.
 
 ### Azure Storage (Local Dev — Azurite)
 ```json
@@ -279,11 +285,11 @@ JWT access tokens expire after **24 hours**. Refresh tokens are stored hashed (S
 ## Security Features
 
 - **Passwords**: BCrypt with cost factor 11
-- **Tokens**: JWT (HS256), 24-hour access token + refresh token (SHA-256 hashed, rotated on use)
+- **Tokens**: JWT (HS256), 15-minute access token + refresh token in an `HttpOnly` cookie (SHA-256 hashed, rotated on use)
 - **Multi-tenancy**: Every EF Core query filtered by `CompanyId` — users can only see their company's data
 - **RBAC**: Role checked at controller level (`[Authorize(Roles = "...")]`)
 - **Email verification**: Login is blocked until email address is verified
-- **Rate limiting**: fixed window per client IP — auth endpoints: 10 req/min; all other endpoints: 100 req/min. On App Service the IP comes from `X-Forwarded-For`; elsewhere that header is ignored, because callers could fake it
+- **Rate limiting**: fixed window — auth endpoints: 10 req/min per client IP; all other endpoints, `/auth/refresh` and `/auth/logout`: 100 req/min per signed-in user, or per IP when signed out. On App Service the IP comes from `X-Forwarded-For`; elsewhere that header is ignored, because callers could fake it
 - **Invitations**: the invite email links to `/verify-email`; the token lasts 7 days (24 hours for sign-up and resend) and only its hash is stored
 - **Security headers**: `X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`
 - **Input sanitization**: `InputSanitizationMiddleware` strips HTML/script tags from all JSON request bodies

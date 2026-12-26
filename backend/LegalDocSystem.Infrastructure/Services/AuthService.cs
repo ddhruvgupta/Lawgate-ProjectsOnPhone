@@ -32,7 +32,7 @@ public class AuthService : IAuthService
         _jwtTokenService = jwtTokenService;
         _emailService = emailService;
         _logger = logger;
-        _jwtExpiryMinutes = int.Parse(configuration["Jwt:ExpiryMinutes"] ?? "1440");
+        _jwtExpiryMinutes = int.Parse(configuration["Jwt:ExpiryMinutes"] ?? "15");
         _frontendBaseUrl = configuration["App:FrontendBaseUrl"] ?? "http://localhost:5173";
         _tierStorageLimits = tierStorageLimits.Value;
     }
@@ -41,6 +41,37 @@ public class AuthService : IAuthService
 
     // Keep backward-compat alias used by refresh token logic
     private static string HashRefreshToken(string token) => TokenHelper.HashToken(token);
+
+    private static readonly TimeSpan RefreshTokenReuseGrace = TimeSpan.FromSeconds(30);
+
+    // Adds a refresh token to the session and builds the reply; the caller saves.
+    private TokenResponseDto IssueTokens(User user, UserSession session)
+    {
+        var refreshToken = _jwtTokenService.GenerateRefreshToken();
+        var refreshTokenExpiresAt = DateTime.UtcNow.AddDays(7);
+        _context.RefreshTokens.Add(new RefreshToken { Session = session, TokenHash = HashRefreshToken(refreshToken), ExpiresAt = refreshTokenExpiresAt });
+
+        return new TokenResponseDto
+        {
+            Token = _jwtTokenService.GenerateToken(user.Id, user.Email, user.Role.ToString(), user.CompanyId),
+            RefreshToken = refreshToken,
+            RefreshTokenExpiresAt = refreshTokenExpiresAt,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
+            User = new UserDto
+            {
+                Id = user.Id,
+                CompanyId = user.CompanyId,
+                FirstName = user.FirstName,
+                LastName = user.LastName,
+                Email = user.Email,
+                Phone = user.Phone,
+                Role = user.Role.ToString(),
+                CompanyName = user.Company.Name,
+                IsActive = user.IsActive,
+                IsEmailVerified = user.IsEmailVerified
+            }
+        };
+    }
 
     private static string GenerateSecureToken() => TokenHelper.GenerateSecureToken();
 
@@ -120,18 +151,7 @@ public class AuthService : IAuthService
             user.EmailVerificationToken = HashToken(rawVerificationToken);
             user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
 
-            // Generate tokens
-            var token = _jwtTokenService.GenerateToken(
-                user.Id,
-                user.Email,
-                user.Role.ToString(),
-                user.CompanyId);
-
-            var refreshToken = _jwtTokenService.GenerateRefreshToken();
-            var refreshTokenExpiry = DateTime.UtcNow.AddDays(7);
-
-            user.RefreshToken = HashRefreshToken(refreshToken);
-            user.RefreshTokenExpiry = refreshTokenExpiry;
+            var response = IssueTokens(user, new UserSession { User = user });
             await _context.SaveChangesAsync();
 
             // Send verification email (fire-and-forget — must not block the registration response)
@@ -146,25 +166,7 @@ public class AuthService : IAuthService
                 catch (Exception emailEx) { logger.LogError(emailEx, "Failed to send verification email to {Email}", registrationEmail); }
             });
 
-            return new TokenResponseDto
-            {
-                Token = token,
-                RefreshToken = refreshToken,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
-                User = new UserDto
-                {
-                    Id = user.Id,
-                    CompanyId = user.CompanyId,
-                    FirstName = user.FirstName,
-                    LastName = user.LastName,
-                    Email = user.Email,
-                    Phone = user.Phone,
-                    Role = user.Role.ToString(),
-                    CompanyName = company.Name,
-                    IsActive = user.IsActive,
-                    IsEmailVerified = user.IsEmailVerified
-                }
-            };
+            return response;
         }
         catch (Exception ex)
         {
@@ -214,41 +216,12 @@ public class AuthService : IAuthService
             // Update last login
             user.LastLoginAt = DateTime.UtcNow;
 
-            // Generate tokens
-            var token = _jwtTokenService.GenerateToken(
-                user.Id,
-                user.Email,
-                user.Role.ToString(),
-                user.CompanyId);
-
-            var refreshToken = _jwtTokenService.GenerateRefreshToken();
-            var refreshTokenExpiry = DateTime.UtcNow.AddDays(7);
-
-            user.RefreshToken = HashRefreshToken(refreshToken);
-            user.RefreshTokenExpiry = refreshTokenExpiry;
+            var response = IssueTokens(user, new UserSession { User = user });
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("User logged in: {Email}", user.Email);
 
-            return new TokenResponseDto
-            {
-                Token = token,
-                RefreshToken = refreshToken,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
-                User = new UserDto
-                {
-                    Id = user.Id,
-                    CompanyId = user.CompanyId,
-                    FirstName = user.FirstName,
-                    LastName = user.LastName,
-                    Email = user.Email,
-                    Phone = user.Phone,
-                    Role = user.Role.ToString(),
-                    CompanyName = user.Company.Name,
-                    IsActive = user.IsActive,
-                    IsEmailVerified = user.IsEmailVerified
-                }
-            };
+            return response;
         }
         catch (UnauthorizedAccessException)
         {
@@ -261,57 +234,61 @@ public class AuthService : IAuthService
         }
     }
 
+    public async Task LogoutAsync(string refreshToken)
+    {
+        var tokenHash = HashRefreshToken(refreshToken);
+        var session = await _context.UserSessions.FirstOrDefaultAsync(s => s.RefreshTokens.Any(t => t.TokenHash == tokenHash));
+        if (session == null)
+            return;
+
+        _context.UserSessions.Remove(session);
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Already removed by a parallel logout or password reset.
+        }
+    }
+
     public async Task<TokenResponseDto> RefreshTokenAsync(string refreshToken)
     {
         var tokenHash = HashRefreshToken(refreshToken);
 
-        var user = await _context.Users
-            .Include(u => u.Company)
-            .FirstOrDefaultAsync(u => u.RefreshToken == tokenHash);
+        var usedToken = await _context.RefreshTokens
+            .Include(t => t.Session).ThenInclude(s => s.User).ThenInclude(u => u.Company)
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash);
 
-        if (user == null || user.RefreshTokenExpiry == null || user.RefreshTokenExpiry < DateTime.UtcNow)
+        if (usedToken == null || usedToken.ExpiresAt < DateTime.UtcNow)
             throw new UnauthorizedAccessException("Invalid or expired refresh token");
+
+        var user = usedToken.Session.User;
 
         if (!user.IsActive || !user.Company.IsActive)
             throw new UnauthorizedAccessException("User or company account is inactive");
 
-        var newAccessToken = _jwtTokenService.GenerateToken(user.Id, user.Email, user.Role.ToString(), user.CompanyId);
-        var newRefreshToken = _jwtTokenService.GenerateRefreshToken();
-        var newRefreshTokenHash = HashRefreshToken(newRefreshToken);
-        var newRefreshTokenExpiry = DateTime.UtcNow.AddDays(7);
+        var response = IssueTokens(user, usedToken.Session);
 
-        // Atomic rotation: only update if the stored hash still matches (prevents replay attacks)
-        var rowsAffected = await _context.Database.ExecuteSqlInterpolatedAsync(
-            $@"UPDATE ""Users""
-               SET ""RefreshToken"" = {newRefreshTokenHash},
-                   ""RefreshTokenExpiry"" = {newRefreshTokenExpiry}
-             WHERE ""Id"" = {user.Id}
-               AND ""RefreshToken"" = {tokenHash}");
+        // Retire the used token shortly rather than at once: two tabs can refresh together, and a
+        // reload can abort the response carrying the new cookie. Never extends an earlier expiry.
+        var graceEnd = DateTime.UtcNow.Add(RefreshTokenReuseGrace);
+        if (usedToken.ExpiresAt > graceEnd)
+            usedToken.ExpiresAt = graceEnd;
 
-        if (rowsAffected == 0)
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateException) when (!_context.UserSessions.AsNoTracking().Any(s => s.Id == usedToken.SessionId))
+        {
+            // The session was ended (logout, password reset) while this request ran.
             throw new UnauthorizedAccessException("Invalid or expired refresh token");
+        }
 
         _logger.LogInformation("Refresh token rotated for user: {Email}", user.Email);
 
-        return new TokenResponseDto
-        {
-            Token = newAccessToken,
-            RefreshToken = newRefreshToken,
-            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
-            User = new UserDto
-            {
-                Id = user.Id,
-                CompanyId = user.CompanyId,
-                FirstName = user.FirstName,
-                LastName = user.LastName,
-                Email = user.Email,
-                Phone = user.Phone,
-                Role = user.Role.ToString(),
-                CompanyName = user.Company.Name,
-                IsActive = user.IsActive,
-                IsEmailVerified = user.IsEmailVerified
-            }
-        };
+        return response;
     }
 
     public async Task ForgotPasswordAsync(string email)
@@ -357,9 +334,9 @@ public class AuthService : IAuthService
         user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
         user.ResetToken = null;
         user.ResetTokenExpiry = null;
-        // Invalidate all existing refresh tokens on password reset
-        user.RefreshToken = null;
-        user.RefreshTokenExpiry = null;
+        // Sign out every device on password reset
+        _context.UserSessions.RemoveRange(
+            await _context.UserSessions.Where(s => s.UserId == user.Id).ToListAsync());
         await _context.SaveChangesAsync();
 
         _logger.LogInformation("Password reset successful for user: {Email}", user.Email);

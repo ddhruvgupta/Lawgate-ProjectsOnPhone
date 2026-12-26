@@ -59,17 +59,17 @@
 
 2. User logs in → POST /api/auth/login
    - Verify email + password
-   - Generate JWT token
-   - Return token + user info
+   - Generate JWT access token (15 min)
+   - Return token + user info; set the refresh token as an HttpOnly cookie
 
-3. Client stores token → localStorage/sessionStorage
+3. Client keeps the access token in memory, never in localStorage/sessionStorage
 
 4. Subsequent requests → Include token in header
    - Authorization: Bearer <token>
    - Middleware validates token
    - User identity attached to request
 
-5. Token expires → Refresh or re-login
+5. Token expires → POST /api/auth/refresh (uses the cookie) or re-login
 ```
 
 ## Database Context Specifics
@@ -220,7 +220,7 @@ context.Entry(user).State = EntityState.Modified;
     "Key": "DO_NOT_COMMIT_REAL_KEY",
     "Issuer": "lawgate-api",
     "Audience": "lawgate-client",
-    "ExpiryMinutes": 60
+    "ExpiryMinutes": 15
   },
   "Logging": {
     "LogLevel": {
