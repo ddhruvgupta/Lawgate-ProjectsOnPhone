@@ -318,6 +318,26 @@ public class DocumentControllerTests : IAsyncLifetime
         docs.Should().Contain(d => d.GetProperty("id").GetInt32() == documentId);
     }
 
+    [Fact]
+    public async Task ReadingDocuments_FromAnotherCompany_IsRefused()
+    {
+        var projectId = await GetProjectIdAsync();
+        var uploadResp = await _client.PostAsJsonAsync("/api/documents/upload-url", UploadUrlPayload(projectId, size: 256));
+        using var uploadDoc = JsonDocument.Parse(await uploadResp.Content.ReadAsStringAsync());
+        var documentId = uploadDoc.RootElement.GetProperty("documentId").GetInt32();
+        _fakeBlob.SeedBlob(uploadDoc.RootElement.GetProperty("blobName").GetString()!, 256);
+        (await _client.PostAsync($"/api/documents/{documentId}/confirm", null)).EnsureSuccessStatusCode();
+
+        // This seeded user belongs to a different company.
+        var token = await _factory.GetAuthTokenAsync(_client, "superadmin@lawgate.com", "Admin@1234");
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+
+        (await _client.GetAsync($"/api/documents/{documentId}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var list = await _client.GetAsync($"/api/documents/project/{projectId}");
+        list.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await list.Content.ReadAsStringAsync()).Should().Be("[]");
+    }
+
     // ── DELETE /api/documents/{id} ────────────────────────────────────────
 
     [Fact]

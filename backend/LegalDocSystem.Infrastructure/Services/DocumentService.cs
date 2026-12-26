@@ -185,19 +185,29 @@ namespace LegalDocSystem.Infrastructure.Services
 
         public async Task<DocumentDto> GetDocumentAsync(int documentId, int userId)
         {
-             var document = await _context.Documents
+            var user = await _context.Users.FindAsync(userId);
+            if (user == null) throw new KeyNotFoundException("User not found");
+
+            var document = await _context.Documents
                 .Include(d => d.UploadedBy)
+                .Include(d => d.Project)
                 .FirstOrDefaultAsync(d => d.Id == documentId);
 
             if (document == null) throw new KeyNotFoundException("Document not found");
-            
+
+            if (document.Project.CompanyId != user.CompanyId)
+                throw new UnauthorizedAccessException("Access to this document is not allowed");
+
             return MapToDto(document, document.UploadedBy.FirstName + " " + document.UploadedBy.LastName);
         }
 
         public async Task<IEnumerable<DocumentDto>> GetProjectDocumentsAsync(int projectId, int userId)
         {
+            var user = await _context.Users.FindAsync(userId);
+            if (user == null) throw new KeyNotFoundException("User not found");
+
             return await _context.Documents
-                .Where(d => d.ProjectId == projectId && d.Status == DocumentStatus.Active)
+                .Where(d => d.ProjectId == projectId && d.Project.CompanyId == user.CompanyId && d.Status == DocumentStatus.Active)
                 .Include(d => d.UploadedBy)
                 .Select(d => MapToDto(d, d.UploadedBy.FirstName + " " + d.UploadedBy.LastName))
                 .ToListAsync();
