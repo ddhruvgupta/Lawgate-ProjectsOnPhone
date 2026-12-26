@@ -130,7 +130,7 @@ dotnet test
 | POST | `/api/documents/upload-url` | Generate Azure SAS upload URL |
 | POST | `/api/documents/{id}/confirm` | Confirm upload, create document record |
 | GET | `/api/documents/{id}` | Get document details |
-| GET | `/api/documents/{id}/download-url` | Generate SAS download URL |
+| GET | `/api/documents/{id}/download-url` | Generate SAS download URL (`?download=true` makes the browser save the file) |
 | GET | `/api/documents/project/{projectId}` | List all project documents |
 | DELETE | `/api/documents/{id}` | Delete document |
 

@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using Azure.Storage.Blobs;
 using Azure.Storage.Sas;
 using LegalDocSystem.Application.Interfaces;
@@ -62,7 +63,7 @@ namespace LegalDocSystem.Infrastructure.Services
             await containerClient.CreateIfNotExistsAsync();
         }
 
-        public string GetSasUri(string fileName, string containerName, StorageAccessPermissions permissions, int expirationMinutes = 60)
+        public string GetSasUri(string fileName, string containerName, StorageAccessPermissions permissions, int expirationMinutes = 60, string? downloadFileName = null)
         {
             var containerClient = new BlobContainerClient(_connectionString, containerName);
             var blobClient = containerClient.GetBlobClient(fileName);
@@ -81,6 +82,11 @@ namespace LegalDocSystem.Infrastructure.Services
             };
 
             sasBuilder.SetPermissions(MapPermissions(permissions));
+
+            if (downloadFileName != null)
+            {
+                sasBuilder.ContentDisposition = new ContentDispositionHeaderValue("attachment") { FileNameStar = downloadFileName }.ToString();
+            }
 
             var sasUri = blobClient.GenerateSasUri(sasBuilder).ToString();
 

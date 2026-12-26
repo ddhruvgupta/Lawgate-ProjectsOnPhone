@@ -41,8 +41,8 @@ internal sealed class FakeBlobStorageService : IBlobStorageService
         return Task.CompletedTask;
     }
 
-    public string GetSasUri(string fileName, string containerName, StorageAccessPermissions permissions, int expirationMinutes = 60)
-        => $"https://fake.blob/{containerName}/{fileName}?sas=fake&exp={expirationMinutes}";
+    public string GetSasUri(string fileName, string containerName, StorageAccessPermissions permissions, int expirationMinutes = 60, string? downloadFileName = null)
+        => $"https://fake.blob/{containerName}/{fileName}?sas=fake&exp={expirationMinutes}&save={downloadFileName}";
 
     public Task<long> GetBlobSizeAsync(string fileName, string containerName)
     {
@@ -265,7 +265,11 @@ public class DocumentControllerTests : IAsyncLifetime
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         var body = await response.Content.ReadAsStringAsync();
         using var doc = JsonDocument.Parse(body);
-        doc.RootElement.GetProperty("downloadUrl").GetString().Should().StartWith("https://fake.blob/");
+        doc.RootElement.GetProperty("downloadUrl").GetString().Should().StartWith("https://fake.blob/").And.EndWith("&save=");
+
+        var saveResponse = await _client.GetAsync($"/api/documents/{documentId}/download-url?download=true");
+        using var saveDoc = JsonDocument.Parse(await saveResponse.Content.ReadAsStringAsync());
+        saveDoc.RootElement.GetProperty("downloadUrl").GetString().Should().MatchRegex("&save=.+");
     }
 
     [Fact]
