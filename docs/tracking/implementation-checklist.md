@@ -376,15 +376,15 @@ Found while updating this checklist:
 **In Progress**:
 - PR #51 (draft) — move the database to the Azure SQL free offer and the API to App Service F1. Code and infrastructure are done; the cutover has not started
 
-**Recently Completed** (December 2026 — PR #52):
+**Recently Completed** (December 2026 — PRs #52–#55):
+- Refresh token moved to an `HttpOnly` cookie, one session per device, server-side sign-out, 15-minute access tokens (PR #55)
+- Upload links no longer written to the logs (PR #54)
 - Invited users get one email; its "Accept Invitation" button verifies the address, and the link lasts 7 days
 - `/resend-verification` works for signed-out users
 - `/verify-email` marks only the account the link belongs to, and offers "Try again" on temporary failures
 - Rate limits are counted per client IP
 
 **Recently Completed** (May 2026):
-- Refresh token moved to an `HttpOnly` cookie, one session per device, server-side sign-out, 15-minute access tokens (PR #55)
-- Upload links no longer written to the logs (PR #54)
 - Document upload pipeline fixed, storage quota bar, responsive sidebar (PR #44)
 - Performance indexes migration (PR #43)
 - Retry on transient database failures; emails no longer block registration (PR #46)
