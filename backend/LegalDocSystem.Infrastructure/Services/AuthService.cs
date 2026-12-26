@@ -281,12 +281,12 @@ public class AuthService : IAuthService
         var newRefreshTokenExpiry = DateTime.UtcNow.AddDays(7);
 
         // Atomic rotation: only update if the stored hash still matches (prevents replay attacks)
-        var rowsAffected = await _context.Database.ExecuteSqlInterpolatedAsync(
-            $@"UPDATE ""Users""
-               SET ""RefreshToken"" = {newRefreshTokenHash},
-                   ""RefreshTokenExpiry"" = {newRefreshTokenExpiry}
-             WHERE ""Id"" = {user.Id}
-               AND ""RefreshToken"" = {tokenHash}");
+        // (single UPDATE ... WHERE statement; provider-neutral, not supported by the InMemory provider)
+        var rowsAffected = await _context.Users
+            .Where(u => u.Id == user.Id && u.RefreshToken == tokenHash)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(u => u.RefreshToken, newRefreshTokenHash)
+                .SetProperty(u => u.RefreshTokenExpiry, newRefreshTokenExpiry));
 
         if (rowsAffected == 0)
             throw new UnauthorizedAccessException("Invalid or expired refresh token");

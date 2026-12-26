@@ -12,7 +12,7 @@
 
 ### Database Access: Entity Framework Core 8
 - Code-first approach with migrations
-- PostgreSQL provider (Npgsql)
+- SQL Server provider (Microsoft.EntityFrameworkCore.SqlServer); Azure SQL in production
 - Automatic change tracking
 - LINQ query support
 
@@ -76,7 +76,8 @@
 
 ### Connection String Format
 ```
-Host=hostname;Database=dbname;Username=user;Password=pass;[SslMode=Require for Azure]
+Local:  Server=localhost,1433;Database=lawgate_db;User Id=sa;Password=Lawgate_Dev_Passw0rd!;TrustServerCertificate=True
+Azure:  Server=tcp:<server>.database.windows.net,1433;Database=lawgate_db;Authentication=Active Directory Managed Identity;Encrypt=True;Connect Timeout=60
 ```
 
 ### Migration Commands (Remember These!)
@@ -238,7 +239,7 @@ context.Entry(user).State = EntityState.Modified;
 dotnet user-secrets init
 
 # Set connection string
-dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Database=lawgate_db;Username=lawgate_user;Password=dev_password"
+dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Server=localhost,1433;Database=lawgate_db;User Id=sa;Password=Lawgate_Dev_Passw0rd!;TrustServerCertificate=True"
 
 # Set JWT key
 dotnet user-secrets set "Jwt:Key" "your-super-secret-key-at-least-32-characters-long"
@@ -282,7 +283,7 @@ dotnet user-secrets list
 ### Integration Tests
 - Test full API endpoints
 - Use TestServer from ASP.NET Core
-- Testcontainers for real PostgreSQL
+- Testcontainers for real SQL Server
 - Reset database between tests
 
 ## Deployment Checklist
@@ -303,9 +304,9 @@ dotnet user-secrets list
 
 ### "Cannot connect to database"
 1. Check connection string
-2. Verify PostgreSQL is running
+2. Verify SQL Server is running (`docker ps`, container `lawgate-sqlserver`)
 3. Check firewall rules
-4. Test with psql: `psql -h host -U user -d database`
+4. Test with sqlcmd: `docker exec -it lawgate-sqlserver /opt/mssql-tools18/bin/sqlcmd -C -I -S localhost -U sa -P '<password>' -Q "SELECT 1"`
 
 ### "Migration pending"
 ```powershell

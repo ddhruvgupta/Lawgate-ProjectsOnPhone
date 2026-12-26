@@ -12,7 +12,10 @@ class ApiService {
     this.api = axios.create({
       baseURL: config.apiUrl,
       headers: { 'Content-Type': 'application/json' },
-      timeout: 15000, // 15 s — surfaces network errors promptly instead of hanging indefinitely
+      // 90 s: on the App Service Free tier the first request after ~20 min idle waits for
+      // .NET to start (5-15 s) and, if the serverless database has auto-paused, for it to
+      // resume (up to ~60 s). A shorter timeout turns those slow-but-fine requests into errors.
+      timeout: 90000,
     });
 
     this.api.interceptors.request.use(

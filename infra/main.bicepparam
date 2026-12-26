@@ -22,35 +22,36 @@ param staticWebAppLocation = 'eastasia'
 // Sensitive parameters — DO NOT commit real values to source control
 //
 // Pass these at deploy time via one of:
-//   1. CLI prompt:  az deployment group create ... (omit params — prompts interactively)
-//   2. Environment: set BICEP_PARAM_postgresAdminPassword and BICEP_PARAM_jwtSecretKey
-//   3. Azure Key Vault at deploy time (advanced)
+//   1. scripts/deploy.ps1 (reads the JWT secret from Key Vault, or prompts)
+//   2. CLI override:  az deployment group create ... --parameters jwtSecretKey=<value>
 //
-// Generate a secure password: [System.Web.Security.Membership]::GeneratePassword(24,4)
-// Generate a JWT secret:       [Convert]::ToBase64String((New-Object byte[] 48 | %{[byte](Get-Random -Max 256)}))
+// Generate a JWT secret: [Convert]::ToBase64String((New-Object byte[] 48 | %{[byte](Get-Random -Max 256)}))
 // ===========================================================================
 
-param postgresAdminPassword = ''   // REQUIRED — set via CLI or environment
-param jwtSecretKey = ''            // REQUIRED — set via CLI or environment
+param jwtSecretKey = ''            // REQUIRED — set via CLI or deploy.ps1
 
 // ===========================================================================
-// Existing database server — reuse pre-existing PostgreSQL flexible server
-// instead of provisioning a new one (avoids quota issues on fresh subscriptions)
+// Azure SQL — Microsoft Entra admin (Entra-only auth; there is no SQL password)
+//
+// Left empty here, and deploy.ps1 always overrides them, so values typed here are
+// ignored when using the script. deploy.ps1 uses -SqlEntraAdminLogin /
+// -SqlEntraAdminObjectId if given, else the existing SQL server's current admin,
+// else the signed-in Azure CLI user. Recommended: an Entra group
+// (-SqlEntraAdminPrincipalType Group).
+//
+// The admin is applied only when the server is CREATED. To change it later:
+//   az sql server ad-admin update -g <rg> -s <server> --display-name <name> --object-id <oid>
 // ===========================================================================
 
-// Name of the existing PostgreSQL flexible server in the resource group.
-// Leave empty to create a new VNet-injected server (private access mode, no public endpoint).
-param existingDbServerName = 'lawgate-prod-webapp-server'
-
-// Admin login for the existing server (auto-generated when server was first created)
-param dbAdminLogin = 'osxgosjnrg'
+param sqlEntraAdminLogin = ''      // REQUIRED — set via CLI or deploy.ps1
+param sqlEntraAdminObjectId = ''   // REQUIRED — set via CLI or deploy.ps1
+param sqlEntraAdminPrincipalType = 'User'
 
 // ===========================================================================
-// Existing VNet — reuse the pre-provisioned VNet and its subnets
+// App Service plan — F1 is free. Set to 'B1' to restore Always On (about $13/mo).
 // ===========================================================================
 
-// Leave empty to create a new VNet (e.g. on a clean subscription)
-param existingVnetName = 'lawgate-prod-webappVnet'
+param appServiceSkuName = 'F1'
 
 // ===========================================================================
 // External ID — populate AFTER running scripts/setup-external-id.ps1

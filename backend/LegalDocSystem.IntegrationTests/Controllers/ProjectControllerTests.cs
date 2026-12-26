@@ -96,6 +96,20 @@ public class ProjectControllerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task GetProject_CreatedAt_IsSerialisedAsUtc()
+    {
+        // SQL Server datetime2 has no time zone; ApplicationDbContext stamps values read back as UTC.
+        // Without that, the JSON has no "Z" and browsers would interpret the time as local.
+        var id = await CreateProjectAsync("Utc Check Project");
+        var response = await _client.GetAsync($"/api/projects/{id}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var createdAt = doc.RootElement.GetProperty("createdAt").GetString();
+        createdAt.Should().EndWith("Z");
+    }
+
+    [Fact]
     public async Task GetProject_WithNonExistentId_Returns404()
     {
         var response = await _client.GetAsync("/api/projects/999999");

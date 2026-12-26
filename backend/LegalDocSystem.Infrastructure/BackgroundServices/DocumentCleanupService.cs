@@ -11,7 +11,11 @@ public class DocumentCleanupService : BackgroundService
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<DocumentCleanupService> _logger;
-    private readonly TimeSpan _checkInterval = TimeSpan.FromHours(6);
+    // Daily, not more often: every run wakes the Azure SQL serverless database, and it then stays
+    // billable until its auto-pause delay elapses, which eats into the free monthly vCore allowance.
+    // On the App Service Free tier (no Always On) this only runs while the app is loaded, so stale
+    // pending uploads are cleaned up on a best-effort basis.
+    private readonly TimeSpan _checkInterval = TimeSpan.FromHours(24);
     private readonly TimeSpan _expirationThreshold = TimeSpan.FromHours(6);
 
     public DocumentCleanupService(

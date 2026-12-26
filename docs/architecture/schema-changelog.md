@@ -111,6 +111,30 @@ Enables the full forgot-password / reset-password / verify-email / resend-verifi
 
 ---
 
+## Version 2.0.0 - Move to Azure SQL Database (2026-12-20) — BREAKING
+
+### Summary
+The database provider changed from PostgreSQL to SQL Server / Azure SQL Database (free offer).
+All previous migrations were deleted and replaced by a single SQL Server `InitialCreate`.
+Existing PostgreSQL data was **not** migrated (it was test data); the Azure SQL database starts empty.
+See [docs/migration-azure-sql-f1/plan.md](../migration-azure-sql-f1/plan.md).
+
+### Schema differences from the PostgreSQL version
+- `DateTime` columns are `datetime2` (no time zone). `ApplicationDbContext.ConfigureConventions`
+  marks values read back as `DateTimeKind.Utc`, so the API still returns ISO timestamps ending in `Z`.
+- **Users**: `RefreshToken`, `ResetToken` and `EmailVerificationToken` are now `nvarchar(64)` with
+  `Latin1_General_BIN2` collation. They're bounded so they can be indexed, and use a binary collation
+  because the Base64 hashes are case-sensitive while SQL Server's default collation is not.
+- `ix_users_refreshtoken` filter is now `[RefreshToken] IS NOT NULL`.
+- `ix_auditlogs_company_entity` is declared in the model with `CreatedAt` descending (previously raw SQL).
+- Text comparisons on other columns (e.g. `Email`) are case-insensitive under the default collation.
+- The `uuid-ossp` / `pg_trgm` extensions and `database/init/01-init.sql` are gone (nothing used them).
+
+### Migration
+`20261220015911_InitialCreate` (replaces `20260426191834_InitialCreate` and `20260430123342_AddPerformanceIndexes`)
+
+---
+
 ### Template for New Entries
 ```markdown
 ## Version X.Y.Z - Feature Name (YYYY-MM-DD)

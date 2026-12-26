@@ -11,6 +11,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.HttpOverrides;
 using Serilog;
+using System.Reflection;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -46,11 +47,14 @@ builder.Services.AddMemoryCache();
 // Configure Database
 var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseNpgsql(connectionString, npgsqlOptions =>
-        npgsqlOptions.EnableRetryOnFailure(
-            maxRetryCount: 3,
-            maxRetryDelay: TimeSpan.FromSeconds(5),
-            errorCodesToAdd: null)));
+    options.UseSqlServer(connectionString, sqlOptions =>
+        // Azure SQL serverless auto-pauses when idle; the first connection after a pause
+        // fails with a transient error while the database resumes (up to ~60 s).
+        // 6 retries with up to 30 s back-off covers that window.
+        sqlOptions.EnableRetryOnFailure(
+            maxRetryCount: 6,
+            maxRetryDelay: TimeSpan.FromSeconds(30),
+            errorNumbersToAdd: null)));
 
 // Register Services
 builder.Services.Configure<UploadOptions>(builder.Configuration.GetSection(UploadOptions.SectionName));
@@ -145,10 +149,10 @@ var app = builder.Build();
 
 // Apply pending EF Core migrations on startup in non-Development environments.
 // Development uses the dedicated migrate-and-seed block further below.
-// This runs inside the VNet (App Service has VNet integration), so the DB is reachable.
-// db.Database.Migrate() is idempotent — safe to call on every startup.
-// NOTE: This app runs as a single App Service instance; scale-out migrations
-// would need an advisory lock or a dedicated migration job.
+// db.Database.Migrate() is idempotent — safe to call on every startup — and since EF Core 9
+// it takes a database-wide lock, so concurrent instances can't migrate at the same time.
+// The Azure SQL serverless database may be paused; the retry policy configured on the
+// DbContext (see UseSqlServer above) covers the ~1 minute it can take to resume.
 if (!app.Environment.IsDevelopment())
 {
     using var scope = app.Services.CreateScope();
@@ -156,18 +160,7 @@ if (!app.Environment.IsDevelopment())
     var logger = scope.ServiceProvider.GetRequiredService<ILogger<ApplicationDbContext>>();
     try
     {
-        // Acquire a PostgreSQL session-level advisory lock before running migrations.
-        // This serialises concurrent startup migrations during scale-out events —
-        // only one instance migrates at a time; others block until it completes.
-        // The lock is automatically released when this connection closes (scope disposal).
-        const long MigrationLockId = 0x4C617767617465L; // "Lawgate" in ASCII as int64
-        db.Database.OpenConnection();
-        using (var lockCmd = db.Database.GetDbConnection().CreateCommand())
-        {
-            lockCmd.CommandText = $"SELECT pg_advisory_lock({MigrationLockId})";
-            lockCmd.ExecuteNonQuery();
-        }
-        logger.LogInformation("Migration advisory lock acquired; applying pending migrations");
+        logger.LogInformation("Applying pending database migrations");
         db.Database.Migrate();
         logger.LogInformation("Database migrations applied successfully");
     }
@@ -219,10 +212,16 @@ app.UseAuthorization();
 
 app.MapControllers().RequireRateLimiting("global");
 
-// Health check endpoint
-app.MapGet("/health", () => Results.Ok(new { 
-    status = "healthy", 
-    timestamp = DateTime.UtcNow 
+// Health check endpoint. Doesn't touch the database, so it never wakes a paused one.
+// "version" is the assembly's informational version; CI builds with
+// -p:SourceRevisionId=<commit sha>, so it ends in "+<sha>" and the deploy workflow
+// can tell the new build from the old process still answering.
+var buildVersion = Assembly.GetExecutingAssembly()
+    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
+app.MapGet("/health", () => Results.Ok(new {
+    status = "healthy",
+    version = buildVersion,
+    timestamp = DateTime.UtcNow
 }))
 .WithName("HealthCheck");
 
