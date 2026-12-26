@@ -420,6 +420,21 @@ public class DocumentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetDocumentAsync_WhenUserNotFound_ThrowsKeyNotFoundException()
+    {
+        var doc = SeedPendingDocument();
+        var act = async () => await _sut.GetDocumentAsync(doc.Id, 99999);
+        await act.Should().ThrowAsync<KeyNotFoundException>().WithMessage("*User not found*");
+    }
+
+    [Fact]
+    public async Task GetProjectDocumentsAsync_WhenUserNotFound_ThrowsKeyNotFoundException()
+    {
+        var act = async () => await _sut.GetProjectDocumentsAsync(_projectId, 99999);
+        await act.Should().ThrowAsync<KeyNotFoundException>().WithMessage("*User not found*");
+    }
+
+    [Fact]
     public async Task ReadingDocuments_FromAnotherCompany_IsRefused()
     {
         var doc = SeedPendingDocument();
