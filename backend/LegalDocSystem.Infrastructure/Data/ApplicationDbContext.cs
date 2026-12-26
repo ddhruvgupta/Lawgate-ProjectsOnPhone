@@ -13,6 +13,7 @@ public class ApplicationDbContext : DbContext
     // DbSets
     public DbSet<Company> Companies { get; set; }
     public DbSet<User> Users { get; set; }
+    public DbSet<UserSession> UserSessions { get; set; }
     public DbSet<RefreshToken> RefreshTokens { get; set; }
     public DbSet<Project> Projects { get; set; }
     public DbSet<Document> Documents { get; set; }
@@ -72,14 +73,23 @@ public class ApplicationDbContext : DbContext
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
+        // UserSession configuration
+        modelBuilder.Entity<UserSession>(entity =>
+        {
+            entity.HasOne(e => e.User)
+                .WithMany(u => u.Sessions)
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
         // RefreshToken configuration
         modelBuilder.Entity<RefreshToken>(entity =>
         {
             entity.Property(e => e.TokenHash).IsRequired().HasMaxLength(100);
             entity.HasIndex(e => e.TokenHash).IsUnique();
-            entity.HasOne(e => e.User)
-                .WithMany(u => u.RefreshTokens)
-                .HasForeignKey(e => e.UserId)
+            entity.HasOne(e => e.Session)
+                .WithMany(s => s.RefreshTokens)
+                .HasForeignKey(e => e.SessionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 

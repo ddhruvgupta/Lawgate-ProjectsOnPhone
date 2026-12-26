@@ -109,6 +109,9 @@ public class AuthController : ControllerBase
     {
         try
         {
+            if (!Request.Headers.ContainsKey(CsrfHeaderName))
+                return BadRequest(ApiResponse<TokenResponseDto>.ErrorResponse("Missing " + CsrfHeaderName + " header"));
+
             var refreshToken = Request.Cookies[RefreshCookieName];
             if (string.IsNullOrWhiteSpace(refreshToken))
                 return Unauthorized(ApiResponse<TokenResponseDto>.ErrorResponse("Not signed in"));
@@ -139,6 +142,9 @@ public class AuthController : ControllerBase
     {
         try
         {
+            if (!Request.Headers.ContainsKey(CsrfHeaderName))
+                return BadRequest(ApiResponse<object>.ErrorResponse("Missing " + CsrfHeaderName + " header"));
+
             var refreshToken = Request.Cookies[RefreshCookieName];
             if (!string.IsNullOrWhiteSpace(refreshToken))
                 await _authService.LogoutAsync(refreshToken);
@@ -154,6 +160,10 @@ public class AuthController : ControllerBase
     }
 
     private const string RefreshCookieName = "refresh_token";
+
+    // Required wherever the cookie is read. Another site's page can't add it: a custom header makes
+    // the browser ask CORS first, which only allows our own origins.
+    private const string CsrfHeaderName = "X-Requested-With";
 
     private void SetRefreshCookie(TokenResponseDto result) =>
         Response.Cookies.Append(RefreshCookieName, result.RefreshToken, RefreshCookieOptions(result.RefreshTokenExpiresAt));

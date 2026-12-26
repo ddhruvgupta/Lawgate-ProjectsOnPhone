@@ -32,6 +32,6 @@ public class User : BaseEntity
     public Company Company { get; set; } = null!;
     public ICollection<ProjectPermission> ProjectPermissions { get; set; } = new List<ProjectPermission>();
     public ICollection<Document> Documents { get; set; } = new List<Document>();
-    public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
+    public ICollection<UserSession> Sessions { get; set; } = new List<UserSession>();
     public ICollection<AuditLog> AuditLogs { get; set; } = new List<AuditLog>();
 }

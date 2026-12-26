@@ -8,9 +8,9 @@ namespace LegalDocSystem.API.Middleware;
 /// so a forged cross-origin request cannot be authenticated unless the attacker can access
 /// and explicitly send the victim's token.
 /// The one cookie is the refresh token, read only by /api/auth/refresh and /api/auth/logout. It is
-/// Partitioned, so browsers don't send it from another site's pages; without partitioning support a
-/// forged call could at most rotate it or sign the user out, as CORS hides the response.
-/// Don't authenticate any other endpoint with a cookie without adding AntiForgery services.
+/// Partitioned, so most browsers don't send it from another site's pages, and both endpoints require
+/// the X-Requested-With header, which another site can't add without passing CORS.
+/// Do the same for any other endpoint that reads a cookie.
 /// </summary>
 public class SecurityHeadersMiddleware
 {

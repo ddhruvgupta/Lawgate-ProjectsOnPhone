@@ -19,7 +19,7 @@
 | Database migrations (2, flattened) | ✅ Complete |
 | Development seed data | ✅ Complete |
 | Unit tests (105 passing) | ✅ Complete |
-| Integration tests (85 passing) | ✅ Complete |
+| Integration tests (88 passing) | ✅ Complete |
 | Email verification / password reset | ✅ Complete |
 | Rate limiting | ✅ Complete |
 
@@ -235,7 +235,7 @@ dotnet ef migrations script \
 |---|-----------|------|
 | 1 | `20260426191834_InitialCreate` — Full schema; replaces the 7 earlier migrations | 2026-04-26 |
 | 2 | `20260430123342_AddPerformanceIndexes` — Documents, AuditLogs and Users refresh token indexes | 2026-04-30 |
-| 3 | `20261226170429_AddRefreshTokensTable` — One refresh token row per device; drops `Users.RefreshToken*` | 2026-12-26 |
+| 3 | `20261226173040_AddUserSessions` — `UserSessions` (one per device) and their `RefreshTokens`; drops `Users.RefreshToken*` | 2026-12-26 |
 
 What each earlier migration did is in [schema-changelog.md](schema-changelog.md).
 
@@ -264,9 +264,9 @@ Host=localhost;Port=5432;Database=lawgate_db;Username=lawgate_user;Password=lawg
 
 JWT access tokens expire after **15 minutes**. The `Jwt__ExpiryMinutes` App Service setting overrides this file in production.
 
-Refresh tokens last 7 days and are stored hashed (SHA-256) in `RefreshTokens`, one row per signed-in device. Each use issues a new one; the used one keeps working for 30 seconds, so two tabs refreshing together or an aborted reload don't sign the user out.
+Refresh tokens last 7 days and are stored hashed (SHA-256) in `RefreshTokens`, grouped by `UserSessions`, one per signed-in device. Signing out deletes the session and with it every token it has. Each use issues a new one; the used one keeps working for 30 seconds, so two tabs refreshing together or an aborted reload don't sign the user out.
 
-The refresh token travels only in the `refresh_token` cookie: `HttpOnly; Secure; SameSite=None; Partitioned; Path=/api/auth`. `SameSite=None` is needed because the frontend (`azurestaticapps.net`) and API (`azurewebsites.net`) are different sites; switch to `Strict` once both are on one custom domain.
+The refresh token travels only in the `refresh_token` cookie: `HttpOnly; Secure; SameSite=None; Partitioned; Path=/api/auth`. `SameSite=None` is needed because the frontend (`azurestaticapps.net`) and API (`azurewebsites.net`) are different sites; switch to `Strict` once both are on one custom domain. The two endpoints that read the cookie, `/auth/refresh` and `/auth/logout`, return 400 without an `X-Requested-With` header, which other sites can't add.
 
 ### Azure Storage (Local Dev — Azurite)
 ```json

@@ -343,6 +343,7 @@ public class AuthControllerTests : IAsyncLifetime
     {
         var request = new HttpRequestMessage(HttpMethod.Post, url);
         request.Headers.Add("Cookie", cookie);
+        request.Headers.Add("X-Requested-With", "XMLHttpRequest");
         return await client.SendAsync(request);
     }
 
@@ -403,6 +404,40 @@ public class AuthControllerTests : IAsyncLifetime
         logout.StatusCode.Should().Be(HttpStatusCode.OK);
         RefreshSetCookie(logout).Should().StartWith("refresh_token=;").And.Contain("1970");
         refresh.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Logout_RevokesEveryTokenOfTheSession_ButNotOtherDevices()
+    {
+        var client = CreateCookielessClient();
+        var otherDevice = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+        var first = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+        // Two tabs refreshing together each get their own token.
+        var second = RefreshSetCookie(await PostWithCookieAsync(client, "/api/auth/refresh", first)).Split(';')[0];
+        var third = RefreshSetCookie(await PostWithCookieAsync(client, "/api/auth/refresh", first)).Split(';')[0];
+
+        await PostWithCookieAsync(client, "/api/auth/logout", second);
+
+        foreach (var cookie in new[] { first, second, third })
+            (await PostWithCookieAsync(client, "/api/auth/refresh", cookie)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await PostWithCookieAsync(client, "/api/auth/refresh", otherDevice)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("/api/auth/refresh")]
+    [InlineData("/api/auth/logout")]
+    public async Task CookieEndpoint_WithoutCsrfHeader_Returns400AndKeepsSession(string url)
+    {
+        var client = CreateCookielessClient();
+        var cookie = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+        var forged = new HttpRequestMessage(HttpMethod.Post, url);
+        forged.Headers.Add("Cookie", cookie);
+
+        var response = await client.SendAsync(forged);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Headers.Contains("Set-Cookie").Should().BeFalse();
+        (await PostWithCookieAsync(client, "/api/auth/refresh", cookie)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     // ─── ForgotPassword ────────────────────────────────────────────────────

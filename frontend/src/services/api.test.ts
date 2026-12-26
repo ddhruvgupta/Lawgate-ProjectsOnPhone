@@ -58,34 +58,37 @@ describe('apiService session handling', () => {
     expect(location.href).toBe('/projects')
   })
 
-  it('logs out only after a running refresh, so its new cookie is the one cleared', async () => {
-    let finishRefresh = () => {}
-    routes = {
-      '/auth/refresh': () => new Promise((resolve) => { finishRefresh = () => resolve(session('new')) }),
-      '/auth/logout': () => ({ status: 200 }),
-    }
-    const refresh = apiService.refreshSession()
-    const logout = apiService.logout()
-    await vi.waitFor(() => expect(calls).toEqual(['/auth/refresh']))
-    finishRefresh()
-    await Promise.all([refresh, logout])
-    expect(calls).toEqual(['/auth/refresh', '/auth/logout'])
-    // A page load, not a route change, so cached data doesn't reach the next user.
+  it('loads the login page on logout, so cached data does not reach the next user', async () => {
+    routes = { '/auth/logout': () => ({ status: 200 }) }
+    await apiService.logout()
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
     expect(location.href).toBe('/login')
   })
 
-  it('ends the session again if another tab signed out during a refresh', async () => {
+  it('ignores a refresh that finishes after another tab signed out', async () => {
     const onRefreshed = vi.fn()
     apiService.onSessionRefreshed = onRefreshed
     routes = {
       '/auth/refresh': () => {
         localStorage.removeItem(SESSION_KEY) // the other tab
-        return session('new')
+        return session('stale')
       },
-      '/auth/logout': () => ({ status: 200 }),
     }
     await expect(apiService.refreshSession()).rejects.toThrow('Signed out')
-    expect(calls).toEqual(['/auth/refresh', '/auth/logout'])
     expect(onRefreshed).not.toHaveBeenCalled()
+  })
+
+  it('refreshes again if another tab signed in meanwhile', async () => {
+    const onRefreshed = vi.fn()
+    apiService.onSessionRefreshed = onRefreshed
+    routes = {
+      '/auth/refresh': () => {
+        if (calls.length > 1) return session('current')
+        localStorage.setItem(SESSION_KEY, '2') // the other tab
+        return session('stale')
+      },
+    }
+    expect((await apiService.refreshSession()).token).toBe('current')
+    expect(onRefreshed).toHaveBeenCalledOnce()
   })
 })

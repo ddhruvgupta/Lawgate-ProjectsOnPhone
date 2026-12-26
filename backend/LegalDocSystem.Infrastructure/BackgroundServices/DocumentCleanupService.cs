@@ -57,6 +57,7 @@ public class DocumentCleanupService : BackgroundService
         using var scope = _serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         await context.RefreshTokens.Where(t => t.ExpiresAt < DateTime.UtcNow).ExecuteDeleteAsync(stoppingToken);
+        await context.UserSessions.Where(s => !s.RefreshTokens.Any()).ExecuteDeleteAsync(stoppingToken);
     }
 
     private async Task CleanupPendingDocumentsAsync(CancellationToken stoppingToken)

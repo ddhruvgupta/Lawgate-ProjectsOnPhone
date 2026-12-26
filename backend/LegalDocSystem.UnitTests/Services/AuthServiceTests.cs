@@ -509,6 +509,7 @@ public class AuthServiceTests : IDisposable
         await _sut.ResetPasswordAsync(rawToken, "NewPassword@1234");
 
         // Assert
+        _context.UserSessions.Should().BeEmpty();
         _context.RefreshTokens.Should().BeEmpty();
     }
 
@@ -645,7 +646,7 @@ public class AuthServiceTests : IDisposable
     // ─── RefreshToken ──────────────────────────────────────────────────────
     private RefreshToken AddSession(int userId, string rawToken, DateTime expiresAt)
     {
-        var session = new RefreshToken { UserId = userId, TokenHash = HashToken(rawToken), ExpiresAt = expiresAt };
+        var session = new RefreshToken { Session = new UserSession { UserId = userId }, TokenHash = HashToken(rawToken), ExpiresAt = expiresAt };
         _context.RefreshTokens.Add(session);
         return session;
     }

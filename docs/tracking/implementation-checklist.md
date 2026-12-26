@@ -148,9 +148,9 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Testing Setup
 - [x] Setup backend unit tests (xUnit) — 105 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 133 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 134 tests, all passing
 - [x] Create sample tests
-- [x] Setup integration tests — 85 tests, all passing (xUnit + Testcontainers)
+- [x] Setup integration tests — 88 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
 
 ## Phase 6: Advanced Features ✅ COMPLETE
@@ -177,7 +177,7 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Security Hardening
 - [x] Review and fix security vulnerabilities (OWASP Top 10 review completed)
-- [x] Implement CSRF protection (API calls use JWT Bearer; the refresh cookie is Partitioned and read only by `/auth/refresh` and `/auth/logout`; CSRF posture documented in SecurityHeadersMiddleware)
+- [x] Implement CSRF protection (API calls use JWT Bearer; the refresh cookie is Partitioned and read only by `/auth/refresh` and `/auth/logout`, which require an `X-Requested-With` header; CSRF posture documented in SecurityHeadersMiddleware)
 - [x] Add rate limiting on API (fixed window per client IP on auth + global endpoints; `X-Forwarded-For` trusted only on App Service)
 - [x] Setup security headers (X-Content-Type-Options, X-Frame-Options, CSP, Referrer-Policy, CORP, Permissions-Policy)
 - [x] Implement input sanitization (InputSanitizationMiddleware strips HTML/script tags from all JSON request bodies)
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (85), frontend type-check + lint + unit tests (125) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (88), frontend type-check + lint + unit tests (125) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 

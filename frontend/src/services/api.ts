@@ -23,7 +23,8 @@ class ApiService {
 
     this.api = axios.create({
       baseURL: config.apiUrl,
-      headers: { 'Content-Type': 'application/json' },
+      // The API requires X-Requested-With where it reads the refresh cookie, against forged requests.
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
       withCredentials: true, // send and store the refresh cookie
       timeout: 15000, // 15 s — surfaces network errors promptly instead of hanging indefinitely
     });
@@ -49,7 +50,7 @@ class ApiService {
             await this.refreshSession();
           } catch (refreshError) {
             // Only a 401 means the session is over; a network error or 5xx may pass.
-            if (isAxiosError(refreshError) && refreshError.response?.status === 401) await this.endSession();
+            if (isAxiosError(refreshError) && refreshError.response?.status === 401) this.endSession();
             return Promise.reject(error);
           }
           return this.api(originalRequest);
@@ -64,10 +65,8 @@ class ApiService {
    * Leaves for the login page once the session is over. A full page load, so data cached
    * for this user is gone before someone else signs in.
    */
-  async endSession(): Promise<void> {
+  endSession() {
     this.clearSession();
-    // Let a running refresh finish, so it can undo the cookie it sets; see refreshSession().
-    await this.refreshing?.catch(() => {});
     window.location.href = '/login';
   }
 
@@ -79,23 +78,26 @@ class ApiService {
 
   /** Gets a new access token using the refresh cookie. Concurrent callers share one request. */
   refreshSession(): Promise<TokenResponse> {
-    this.refreshing ??= this.api
-      .post<ApiResponse<TokenResponse>>('/auth/refresh')
-      .then(async ({ data }) => {
-        if (localStorage.getItem(SESSION_KEY) === null) {
-          // Another tab signed out meanwhile, and this response just set a new cookie.
-          await this.api.post('/auth/logout');
-          throw new Error('Signed out in another tab');
-        }
-        if (!data.data) throw new Error(data.message || 'Session refresh failed');
-        this.accessToken = data.data.token;
-        this.onSessionRefreshed?.(data.data);
-        return data.data;
-      })
-      .finally(() => {
-        this.refreshing = null;
-      });
+    this.refreshing ??= this._requestSession().finally(() => {
+      this.refreshing = null;
+    });
     return this.refreshing;
+  }
+
+  private async _requestSession(): Promise<TokenResponse> {
+    const marker = localStorage.getItem(SESSION_KEY);
+    const { data } = await this.api.post<ApiResponse<TokenResponse>>('/auth/refresh');
+    if (!data.data) throw new Error(data.message || 'Session refresh failed');
+
+    const markerNow = localStorage.getItem(SESSION_KEY);
+    // Another tab signed out meanwhile; the server has revoked the cookie this response set.
+    if (markerNow === null) throw new Error('Signed out');
+    // Another tab signed in or verified an email meanwhile, so this answer may be out of date.
+    if (markerNow !== marker) return this._requestSession();
+
+    this.accessToken = data.data.token;
+    this.onSessionRefreshed?.(data.data);
+    return data.data;
   }
 
   // ─── Auth ──────────────────────────────────────────────────────────────────
@@ -119,10 +121,8 @@ class ApiService {
   }
 
   async logout(): Promise<void> {
-    // A refresh finishing after the logout would set a new cookie and sign the user back in.
-    await this.refreshing?.catch(() => {});
     await this.api.post('/auth/logout');
-    await this.endSession();
+    this.endSession();
   }
 
   async getCurrentUser(): Promise<ApiResponse<User>> {

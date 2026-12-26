@@ -5,8 +5,8 @@
 | Suite | Framework | Location | Tests |
 |-------|-----------|----------|-------|
 | Backend unit tests | xUnit + EF Core InMemory | `backend/LegalDocSystem.UnitTests/` | 105 |
-| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 85 |
-| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 133 |
+| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 88 |
+| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 134 |
 
 ---
 
@@ -63,7 +63,7 @@ dotnet test LegalDocSystem.IntegrationTests
 
 | Test class | Tests |
 |------------|-------|
-| `AuthControllerTests` | Register (200+token, persists user, email unverified, trial company, with/without phone, missing fields 400, invalid email 400, short password 400, duplicate emails 400); login; refresh cookie; logout; forgot/reset password; verify email; resend verification (32 tests) |
+| `AuthControllerTests` | Register (200+token, persists user, email unverified, trial company, with/without phone, missing fields 400, invalid email 400, short password 400, duplicate emails 400); login; refresh cookie; logout (whole session, not other devices); CSRF header; forgot/reset password; verify email; resend verification (35 tests) |
 | `ProjectControllerTests` | Auth (401 without token on all mutations); get list; get by id; get 404; get correct fields; create minimal/full/with-dates; create missing name 400; create writes audit log; update 200; update 404; update missing name 400; update clears dates; delete 204; delete then 404; delete 404; delete as User 403 (20 tests) |
 | `UserControllerTests` | List; get; create; toggle active (4 tests) |
 | `PlatformAdminControllerTests` | SuperAdmin can list/get companies; CompanyOwner gets 403 (4 tests) |
@@ -106,7 +106,7 @@ npm run test:coverage # with V8 coverage report
 | `src/components/GuestRoute.test.tsx` | Signed-in users are redirected; guests see the page |
 | `src/components/StorageBar.test.tsx` | Tier badge, progress bar, upgrade warning, trial countdown |
 | `src/contexts/AuthContext.test.tsx` | Session restore; logout; cross-tab sync; only the verified account is marked verified |
-| `src/services/api.test.ts` | Tokens stay out of `localStorage`; one refresh for parallel 401s; logout waits for a running refresh |
+| `src/services/api.test.ts` | Tokens stay out of `localStorage`; one refresh for parallel 401s; stale refreshes are ignored; logout reloads the page |
 | `src/pages/LoginPage.test.tsx` | Failed login errors; password show/hide |
 | `src/pages/ProjectDetailPage.test.tsx` | Project detail page |
 | `src/pages/VerifyEmailPage.test.tsx` | Success, unusable link, temporary failure with retry |
