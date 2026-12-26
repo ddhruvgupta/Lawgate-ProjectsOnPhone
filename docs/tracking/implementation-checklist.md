@@ -252,7 +252,7 @@ To recreate them, add in **GitHub → Settings → Secrets and variables → Act
 From the [2026-05-09 SDET run](../testing/sdet-test-results-2026-05-09.md), re-checked against the code on 2026-12-26:
 
 - [x] **SEC-001 (critical)** — refresh token is now in an `HttpOnly` cookie and the access token only in memory
-- [ ] **SEC-002 (critical)** — access token lifetime is 15 minutes in code and Bicep, but the live App Service setting `Jwt__ExpiryMinutes` = 1440 overrides it. Set it to 15 after the SEC-001 fix is deployed
+- [x] **SEC-002 (critical)** — access tokens last 15 minutes; confirmed on a live token after setting `Jwt__ExpiryMinutes` to 15 on the App Service (2026-12-26)
 - [x] **SEC-003 (high)** — user object is no longer stored in `localStorage`; it is fetched on page load
 - [ ] Refresh cookie is `SameSite=None; Partitioned` because the frontend and API are on different sites. Move both to one custom domain and switch to `Strict`; until then, browsers that block third-party cookies and lack `Partitioned` support ask for a sign-in after every reload
 - [ ] **UI-002 (medium)** — "Add Team Member" modal can overflow small screens (fixed for "New Project")
@@ -432,8 +432,7 @@ Found while updating this checklist:
 
 **Next Steps**:
 1. Run the unticked checks under "Post-Deployment Verification"
-2. Finish SEC-002: set `Jwt__ExpiryMinutes` to 15 on the live App Service
-3. Decide on and schedule the PR #51 cutover
+2. Decide on and schedule the PR #51 cutover
 
 ---
 
