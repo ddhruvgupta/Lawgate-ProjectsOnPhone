@@ -105,7 +105,8 @@ public class ProjectService : IProjectService
         // Ideally soft delete. For now, we perform hard delete but could fail if documents exist (FK constraint)
         // Let's implement soft delete approach or delete check
         // Check if documents exist
-        bool hasDocuments = await _context.Documents.AnyAsync(d => d.ProjectId == id);
+        // Includes deleted documents whose file is not removed yet: their rows would be lost with the project
+        bool hasDocuments = await _context.Documents.IgnoreQueryFilters().AnyAsync(d => d.ProjectId == id);
         if (hasDocuments)
         {
             throw new InvalidOperationException("Cannot delete project with existing documents. Delete documents first.");

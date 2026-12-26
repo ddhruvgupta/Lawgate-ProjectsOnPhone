@@ -200,7 +200,7 @@ All registered as **scoped** services in DI:
 | `PlatformAdminService` | Cross-company admin operations |
 
 ### Background Services
-- `DocumentCleanupService` — Hosted service; periodically cleans up unconfirmed (pending) document records
+- `DocumentCleanupService` — Hosted service; every 6 hours removes unfinished uploads and deleted documents, with their files
 
 ---
 

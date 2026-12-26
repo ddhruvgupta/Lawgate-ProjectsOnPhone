@@ -11,6 +11,8 @@ namespace LegalDocSystem.Infrastructure.Services
 {
     public class DocumentService : IDocumentService
     {
+        private const string UploadFailedMessage = "This upload has failed. Please upload the file again.";
+
         private readonly ApplicationDbContext _context;
         private readonly IBlobStorageService _blobStorageService;
         private readonly ILogger<DocumentService> _logger;
@@ -70,7 +72,8 @@ namespace LegalDocSystem.Infrastructure.Services
 
             // Generate Write SAS URL — expiry scales with declared file size
             int sasExpiryMinutes = ComputeSasExpiryMinutes(dto.FileSizeBytes);
-            string uploadUrl = _blobStorageService.GetSasUri(blobName, containerName, StorageAccessPermissions.Create | StorageAccessPermissions.Write, sasExpiryMinutes);
+            // Create without Write: the link can't replace the file after we have checked and counted it.
+            string uploadUrl = _blobStorageService.GetSasUri(blobName, containerName, StorageAccessPermissions.Create, sasExpiryMinutes);
             _logger.LogInformation("GenerateUploadUrl: container={Container} blob={Blob} sasExpiry={Expiry}min",
                 containerName, blobName, sasExpiryMinutes);
 
@@ -129,6 +132,7 @@ namespace LegalDocSystem.Infrastructure.Services
             // Already counted: checking the file again could only put the storage total out of step.
             if (document.Status == DocumentStatus.Active)
                 return MapToDto(document, document.UploadedBy.FirstName + " " + document.UploadedBy.LastName);
+            if (document.Status != DocumentStatus.Pending) throw new InvalidOperationException(UploadFailedMessage);
 
             // Verification Layer 3: Check actual blob size in Azure
             _logger.LogInformation("ConfirmUpload: checking blob container={Container} path={Path}",
@@ -154,10 +158,19 @@ namespace LegalDocSystem.Infrastructure.Services
             }
 
             // Set Blob Index Tag for Lifecycle Management
-            await _blobStorageService.SetBlobTagsAsync(document.BlobStoragePath, document.BlobContainerName, new Dictionary<string, string>
+            try
             {
-                { "Status", "Confirmed" }
-            });
+                await _blobStorageService.SetBlobTagsAsync(document.BlobStoragePath, document.BlobContainerName, new Dictionary<string, string>
+                {
+                    { "Status", "Confirmed" }
+                });
+            }
+            catch
+            {
+                // The file is gone if the document was deleted meanwhile.
+                if (!await _context.Documents.AnyAsync(d => d.Id == documentId)) throw new KeyNotFoundException("Document not found");
+                throw;
+            }
             
             var strategy = _context.Database.CreateExecutionStrategy();
             await strategy.ExecuteInTransactionAsync(async () =>
@@ -175,8 +188,8 @@ namespace LegalDocSystem.Infrastructure.Services
 
             // Another request may have deleted or failed the document meanwhile.
             await _context.Entry(document).ReloadAsync();
-            if (_context.Entry(document).State == EntityState.Detached) throw new KeyNotFoundException("Document not found");
-            if (document.Status != DocumentStatus.Active) throw new InvalidOperationException("This upload has failed. Please upload the file again.");
+            if (_context.Entry(document).State == EntityState.Detached || document.IsDeleted) throw new KeyNotFoundException("Document not found");
+            if (document.Status != DocumentStatus.Active) throw new InvalidOperationException(UploadFailedMessage);
 
             return MapToDto(document, document.UploadedBy.FirstName + " " + document.UploadedBy.LastName);
         }
@@ -237,31 +250,33 @@ namespace LegalDocSystem.Infrastructure.Services
             if (document.UploadedByUserId != userId && !isAdminOrOwner)
                 throw new UnauthorizedAccessException("Only the uploader, an admin, or a company owner can delete this document");
 
+            // Mark it deleted first: the row stays, hidden, as the record of a file that still has to be removed.
             var row = _context.Documents.Where(d => d.Id == documentId);
             var strategy = _context.Database.CreateExecutionStrategy();
             await strategy.ExecuteInTransactionAsync(async () =>
             {
-                // Updating the row locks it, so a confirm can't change its status or size before we delete it.
-                var locked = await row.ExecuteUpdateAsync(s => s.SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
-                if (locked == 0) throw new KeyNotFoundException("Document not found");
-                var current = await row.Select(d => new { d.Status, d.FileSizeBytes }).SingleAsync();
-
-                await row.ExecuteDeleteAsync();
+                // The update also locks the row, so a confirm can't change its status or size meanwhile.
+                var marked = await row.ExecuteUpdateAsync(s => s
+                    .SetProperty(d => d.IsDeleted, true)
+                    .SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
+                if (marked == 0) throw new KeyNotFoundException("Document not found");
+                if (await _context.Documents.AnyAsync(d => d.ParentDocumentId == documentId))
+                    throw new InvalidOperationException("Cannot delete a document that has newer versions");
+                var current = await row.IgnoreQueryFilters().Select(d => new { d.Status, d.FileSizeBytes }).SingleAsync();
 
                 // Only confirmed uploads were added to the total.
                 if (current.Status == DocumentStatus.Active)
                     await ChangeStorageUsedAsync(document.UploadedBy.CompanyId, -current.FileSizeBytes);
             }, async () => !await row.AnyAsync());
 
-            // The file goes last: a failed database change must never leave a listed document without its file.
             try
             {
                 await _blobStorageService.DeleteAsync(document.BlobStoragePath, document.BlobContainerName);
+                await row.IgnoreQueryFilters().ExecuteDeleteAsync();
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Document {DocumentId} was deleted but its file is still in storage: container={Container} path={Path}",
-                    documentId, document.BlobContainerName, document.BlobStoragePath);
+                _logger.LogError(ex, "Document {DocumentId} is deleted but its file or row is not removed yet; the cleanup service will retry", documentId);
             }
         }
 

@@ -7,9 +7,11 @@ using System.Text.Json;
 using FluentAssertions;
 using LegalDocSystem.Application.Interfaces;
 using LegalDocSystem.Domain.Enums;
+using LegalDocSystem.Infrastructure.BackgroundServices;
 using LegalDocSystem.Infrastructure.Data;
 using LegalDocSystem.Infrastructure.Services;
 using LegalDocSystem.IntegrationTests.Infrastructure;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -73,6 +75,7 @@ internal sealed class FakeBlobStorageService : IBlobStorageService
     public async Task SetBlobTagsAsync(string fileName, string containerName, IDictionary<string, string> tags)
     {
         if (DuringConfirm != null) await DuringConfirm();
+        if (!HasBlob(fileName)) throw new FileNotFoundException("Blob not found"); // as Azure does
         if (tags.TryGetValue("Status", out var status) && status == "Confirmed") ConfirmedBlobs.Add(fileName);
     }
 }
@@ -94,6 +97,7 @@ internal sealed class LostCommitReply : DbTransactionInterceptor
 public class DocumentControllerTests : IAsyncLifetime
 {
     private readonly TestWebAppFactory _factory;
+    private WebApplicationFactory<Program> _app = null!;
     private HttpClient _client = null!;
     private FakeBlobStorageService _fakeBlob = null!;
 
@@ -110,7 +114,7 @@ public class DocumentControllerTests : IAsyncLifetime
         _fakeBlob = new FakeBlobStorageService();
         _factory.Services.GetRequiredService<IServiceScopeFactory>(); // warm-up
 
-        _client = _factory.WithWebHostBuilder(builder =>
+        _app = _factory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureServices(services =>
             {
@@ -118,7 +122,8 @@ public class DocumentControllerTests : IAsyncLifetime
                 if (existing != null) services.Remove(existing);
                 services.AddScoped<IBlobStorageService>(_ => _fakeBlob);
             });
-        }).CreateClient();
+        });
+        _client = _app.CreateClient();
 
         var token = await _factory.GetAuthTokenAsync(_client, "owner@test.com", "Test@1234");
         _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
@@ -426,6 +431,12 @@ public class DocumentControllerTests : IAsyncLifetime
     private Task<long> StorageUsedAsync()
         => WithDbAsync(db => db.Users.Where(u => u.Email == "owner@test.com").Select(u => u.Company.StorageUsedBytes).SingleAsync());
 
+    private Task<bool> RowExistsAsync(int id)
+        => WithDbAsync(db => db.Documents.IgnoreQueryFilters().AnyAsync(d => d.Id == id));
+
+    private Task RunCleanupAsync()
+        => new DocumentCleanupService(_app.Services, NullLogger<DocumentCleanupService>.Instance).CleanupDocumentsAsync(default);
+
     private Task SetStorageUsedAsync(long bytes)
         => WithDbAsync(db => db.Companies.Where(c => c.Users.Any(u => u.Email == "owner@test.com"))
             .ExecuteUpdateAsync(s => s.SetProperty(c => c.StorageUsedBytes, bytes)));
@@ -525,34 +536,44 @@ public class DocumentControllerTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task DeleteDocument_WhenTheDatabaseRefuses_KeepsTheFileAndTheTotal()
+    public async Task DeleteDocument_WithANewerVersion_IsRefusedAndKeepsTheFile()
     {
         var projectId = await GetProjectIdAsync();
         var (id, blob) = await UploadAsync(projectId, 1000);
         var (childId, _) = await UploadAsync(projectId, 1000);
-        // A newer version points at this document, so the database won't delete it.
         await WithDbAsync(db => db.Documents.Where(d => d.Id == childId)
             .ExecuteUpdateAsync(s => s.SetProperty(d => d.ParentDocumentId, id)));
         var before = await StorageUsedAsync();
 
         var response = await _client.DeleteAsync($"/api/documents/{id}");
 
-        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
         _fakeBlob.HasBlob(blob).Should().BeTrue();
         (await StorageUsedAsync()).Should().Be(before);
     }
 
     [Fact]
-    public async Task DeleteDocument_WhenStorageIsDown_StillDeletesTheDocument()
+    public async Task DeleteDocument_WhenStorageIsDown_IsFinishedByTheCleanup()
     {
         var projectId = await GetProjectIdAsync();
         var before = await StorageUsedAsync();
-        var (id, _) = await UploadAsync(projectId, 1000);
+        var (id, blob) = await UploadAsync(projectId, 1000);
         _fakeBlob.FailDeletes = true;
 
         (await _client.DeleteAsync($"/api/documents/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         (await _client.GetAsync($"/api/documents/{id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.GetAsync($"/api/documents/{id}/download-url")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await _client.GetStringAsync($"/api/documents/project/{projectId}")).Should().NotContain($"\"id\":{id},");
+        (await StorageUsedAsync()).Should().Be(before);
+
+        await RunCleanupAsync(); // storage is still down: the record must survive for the next try
+        (await RowExistsAsync(id)).Should().BeTrue();
+
+        _fakeBlob.FailDeletes = false;
+        await RunCleanupAsync();
+        _fakeBlob.HasBlob(blob).Should().BeFalse();
+        (await RowExistsAsync(id)).Should().BeFalse();
         (await StorageUsedAsync()).Should().Be(before);
     }
 
@@ -595,13 +616,14 @@ public class DocumentControllerTests : IAsyncLifetime
         var projectId = await GetProjectIdAsync();
         var before = await StorageUsedAsync();
         var (id, _) = await UploadAsync(projectId, 1000, confirm: false);
-        _fakeBlob.DuringConfirm = () => WithDbAsync(db =>
+        _fakeBlob.DuringConfirm = async () =>
         {
-            var row = db.Documents.Where(d => d.Id == id);
-            return failed
-                ? row.ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, DocumentStatus.Failed))
-                : row.ExecuteDeleteAsync();
-        });
+            if (failed)
+                await WithDbAsync(db => db.Documents.Where(d => d.Id == id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, DocumentStatus.Failed)));
+            else
+                (await _client.DeleteAsync($"/api/documents/{id}")).EnsureSuccessStatusCode();
+        };
 
         (await _client.PostAsync($"/api/documents/{id}/confirm", null)).StatusCode.Should().Be(expected);
 
@@ -646,5 +668,42 @@ public class DocumentControllerTests : IAsyncLifetime
 
         _fakeBlob.HasBlob(blob).Should().BeFalse();
         (await StorageUsedAsync()).Should().Be(before);
+    }
+
+    [Fact]
+    public async Task ConfirmUpload_AfterItFailed_IsRefusedBeforeTouchingStorage()
+    {
+        var projectId = await GetProjectIdAsync();
+        var (id, blob) = await UploadAsync(projectId, 1000, confirm: false);
+        _fakeBlob.SeedBlob(blob, 5000);
+        (await _client.PostAsync($"/api/documents/{id}/confirm", null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        _fakeBlob.SeedBlob(blob, 500); // sent again through the same link
+
+        (await _client.PostAsync($"/api/documents/{id}/confirm", null)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        _fakeBlob.ConfirmedBlobs.Should().NotContain(blob);
+    }
+
+    [Fact]
+    public async Task Cleanup_RemovesOldUnfinishedUploadsWithTheirFiles_AndNothingElse()
+    {
+        var projectId = await GetProjectIdAsync();
+        var oldPending = await UploadAsync(projectId, 1000, confirm: false);
+        var oldFailed = await UploadAsync(projectId, 1000, confirm: false);
+        var oldActive = await UploadAsync(projectId, 1000);
+        var newPending = await UploadAsync(projectId, 1000, confirm: false);
+        var oldIds = new[] { oldPending.Id, oldFailed.Id, oldActive.Id };
+        await WithDbAsync(db => db.Documents.Where(d => oldIds.Contains(d.Id))
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.CreatedAt, DateTime.UtcNow.AddDays(-1))));
+        await WithDbAsync(db => db.Documents.Where(d => d.Id == oldFailed.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.Status, DocumentStatus.Failed)));
+
+        await RunCleanupAsync();
+
+        foreach (var (doc, kept) in new[] { (oldPending, false), (oldFailed, false), (oldActive, true), (newPending, true) })
+        {
+            (await RowExistsAsync(doc.Id)).Should().Be(kept);
+            _fakeBlob.HasBlob(doc.Blob).Should().Be(kept);
+        }
     }
 }

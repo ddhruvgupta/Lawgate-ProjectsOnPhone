@@ -170,6 +170,14 @@ public class DocumentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GenerateUploadUrlAsync_LinkCannotOverwriteTheFile()
+    {
+        await _sut.GenerateUploadUrlAsync(_ownerId, ValidUploadDto());
+
+        _blob.Received(1).GetSasUri(Arg.Any<string>(), Arg.Any<string>(), StorageAccessPermissions.Create, Arg.Any<int>());
+    }
+
+    [Fact]
     public async Task GenerateUploadUrlAsync_DoesNotLogSasUrl()
     {
         // Anyone who can read the logs could use the URL to write to the blob.
