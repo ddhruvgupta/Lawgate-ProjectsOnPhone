@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -101,11 +101,21 @@ export const ProjectDetailPage: React.FC = () => {
     enabled: !!projectId,
   });
 
-  const { data: documents = [], isLoading: docsLoading } = useQuery({
+  const { data: allDocuments = [], isLoading: docsLoading } = useQuery({
     queryKey: ['documents', projectId],
     queryFn: () => apiService.getProjectDocuments(projectId),
     enabled: !!projectId,
   });
+
+  // Rows being deleted stay hidden, even if another action reloads the list meanwhile.
+  const pendingDeleteIds = useMutationState({
+    filters: { mutationKey: ['deleteDocument', projectId], status: 'pending' },
+    select: (mutation) => (mutation.state.variables as Document).id,
+  });
+  const documents = useMemo(
+    () => allDocuments.filter((d) => !pendingDeleteIds.includes(d.id)),
+    [allDocuments, pendingDeleteIds],
+  );
 
   const sortedDocs = useMemo(() => {
     const arr = [...documents];
@@ -143,27 +153,18 @@ export const ProjectDetailPage: React.FC = () => {
     onError: () => showToast('Failed to delete project', 'error'),
   });
 
-  // Optimistic: the row disappears immediately and comes back if the server refuses.
   const deleteDocMutation = useMutation({
     mutationKey: ['deleteDocument', projectId],
     mutationFn: (doc: Document) => apiService.deleteDocument(doc.id),
-    onMutate: async (doc) => {
-      await queryClient.cancelQueries({ queryKey: ['documents', projectId] });
-      queryClient.setQueryData<Document[]>(['documents', projectId], (docs = []) =>
-        docs.filter((d) => d.id !== doc.id));
+    onSuccess: (_data, doc) => {
+      queryClient.setQueryData<Document[]>(['documents', projectId], (docs) =>
+        docs?.filter((d) => d.id !== doc.id));
+      showToast(`"${doc.fileName}" deleted`, 'success');
     },
-    onSuccess: (_data, doc) => showToast(`"${doc.fileName}" deleted`, 'success'),
-    onError: (_err, doc) => {
-      queryClient.setQueryData<Document[]>(['documents', projectId], (docs = []) =>
-        [...docs.filter((d) => d.id !== doc.id), doc]);
-      showToast(`Failed to delete "${doc.fileName}"`, 'error');
-    },
+    onError: (_err, doc) => showToast(`Failed to delete "${doc.fileName}"`, 'error'),
     onSettled: () => {
-      // Refetch only after the last pending delete, or rows still being deleted would reappear.
-      if (queryClient.isMutating({ mutationKey: ['deleteDocument', projectId] }) === 1) {
-        queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
-        queryClient.invalidateQueries({ queryKey: ['projects'] });
-      }
+      queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['projects'] });
     },
   });
 

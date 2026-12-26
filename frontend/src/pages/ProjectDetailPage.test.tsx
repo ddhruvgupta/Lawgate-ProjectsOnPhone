@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -99,7 +99,7 @@ function renderPage(role: User['role'] = 'CompanyOwner') {
   })
   mockUseAuth.mockReturnValue(makeAuthContext(role))
 
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/projects/${PROJECT_ID}`]}>
         <Routes>
@@ -109,6 +109,7 @@ function renderPage(role: User['role'] = 'CompanyOwner') {
       </MemoryRouter>
     </QueryClientProvider>
   )
+  return { ...view, qc }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -490,8 +491,26 @@ describe('ProjectDetailPage', () => {
     await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('"brief.pdf" deleted', 'success'))
   })
 
+  it('keeps the row hidden when the list reloads during a delete', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument, { ...sampleDocument, id: 2, fileName: 'other.pdf' }])
+    mockApiService.deleteDocument.mockReturnValue(new Promise(() => {}))
+
+    const { qc } = renderPage()
+    await screen.findByText('brief.pdf')
+    await userEvent.click(screen.getAllByTitle('Delete')[0])
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+    await waitFor(() => expect(screen.queryByText('brief.pdf')).not.toBeInTheDocument())
+
+    // Same reload that a finished upload triggers; the server still lists the document.
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument, { ...sampleDocument, id: 3, fileName: 'uploaded.pdf' }])
+    await act(() => qc.invalidateQueries({ queryKey: ['documents', PROJECT_ID] }))
+
+    await screen.findByText('uploaded.pdf')
+    expect(screen.queryByText('brief.pdf')).not.toBeInTheDocument()
+  })
+
   it('puts the row back and shows an error when delete fails', async () => {
-    // The refetch never answers, so only the rollback can restore the row.
+    // The refetch never answers, so the row must come back without it.
     mockApiService.getProjectDocuments
       .mockResolvedValueOnce([sampleDocument])
       .mockReturnValue(new Promise(() => {}))
