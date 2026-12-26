@@ -155,11 +155,24 @@ describe('apiService session handling', () => {
     expect(localStorage.getItem(SESSION_KEY)).toBe('2')
   })
 
+  it("keeps another tab's newer sign-in when telling tabs about a user change", async () => {
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (_name: string, run: () => Promise<unknown>) => {
+          localStorage.setItem(SESSION_KEY, '2') // the other tab, which had the lock
+          return run()
+        },
+      },
+    })
+    await apiService.notifyUserChanged()
+    expect(localStorage.getItem(SESSION_KEY)).toMatch(/^2\.\d+$/)
+  })
+
   it('still logs out if an email was verified in another tab while the logout waited', async () => {
     vi.stubGlobal('navigator', {
       locks: {
         request: async (_name: string, run: () => Promise<unknown>) => {
-          localStorage.setItem(SESSION_KEY, '1.5') // markEmailVerified in the other tab
+          localStorage.setItem(SESSION_KEY, '1.5') // notifyUserChanged in the other tab
           return run()
         },
       },

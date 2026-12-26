@@ -148,6 +148,14 @@ class ApiService {
     });
   }
 
+  /** Tells other tabs to re-read the user. Keeps the sign-in time, as it's the same session. */
+  async notifyUserChanged(): Promise<void> {
+    await withAuthLock(async () => {
+      const signInTime = storedSignInTime();
+      if (signInTime !== undefined) localStorage.setItem(SESSION_KEY, `${signInTime}.${Date.now()}`);
+    });
+  }
+
   async logout(): Promise<void> {
     await withAuthLock(async () => {
       // Another tab signed in since: the cookie is now that session's, so leave it alone.

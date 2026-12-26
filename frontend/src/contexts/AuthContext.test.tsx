@@ -7,6 +7,7 @@ import type { User } from '../types/auth'
 const apiService = vi.hoisted(() => ({
   refreshSession: vi.fn(),
   leaveSession: vi.fn(),
+  notifyUserChanged: vi.fn(),
   logout: vi.fn(),
   onSessionRefreshed: null as ((session: { token: string; user: User }) => void) | null,
 }))
@@ -161,7 +162,7 @@ describe('AuthContext — markEmailVerified', () => {
   it('marks the signed-in user verified and tells other tabs', () => {
     act(() => screen.getByText('verify user 1').click())
     expect(text('verified')).toBe('true')
-    expect(localStorage.getItem('session')).toMatch(/^1\.\d+$/) // still the same sign-in
+    expect(apiService.notifyUserChanged).toHaveBeenCalledOnce()
   })
 
   it("leaves the signed-in user unverified when the link verified someone else's account", () => {
