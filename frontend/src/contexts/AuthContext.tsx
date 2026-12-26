@@ -29,8 +29,10 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         .finally(() => setIsLoading(false));
     const handleStorage = (e: StorageEvent) => {
       if (e.key !== SESSION_KEY) return;
-      if (e.newValue === null) clear();
-      else restore();
+      if (e.newValue === null) {
+        clear();
+        apiService.endSession();
+      } else restore();
     };
 
     apiService.onSessionRefreshed = (session) => {
@@ -84,11 +86,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
-  const logout = async () => {
-    await apiService.logout();
-    setToken(null);
-    setUser(null);
-  };
+  const logout = () => apiService.logout();
 
   const forgotPassword = async (email: string) => {
     await apiService.forgotPassword(email);

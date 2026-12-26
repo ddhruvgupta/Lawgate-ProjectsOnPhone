@@ -1,5 +1,5 @@
 import React, { useState, type ReactNode } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { usePermissions } from '../hooks/usePermissions';
@@ -72,13 +72,11 @@ export const Layout: React.FC<LayoutProps> = ({ children }) => {
   const { canAccessTeam, canAccessActivity, canAccessPlatformAdmin } = usePermissions();
   const { isDark, toggle: toggleDark } = useDarkMode();
   const location = useLocation();
-  const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const handleLogout = async () => {
     try {
       await logout();
-      navigate('/login');
     } catch {
       showToast("Couldn't sign you out. Please try again.", 'error');
     }

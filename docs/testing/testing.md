@@ -5,8 +5,8 @@
 | Suite | Framework | Location | Tests |
 |-------|-----------|----------|-------|
 | Backend unit tests | xUnit + EF Core InMemory | `backend/LegalDocSystem.UnitTests/` | 105 |
-| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 81 |
-| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 132 |
+| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 85 |
+| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 133 |
 
 ---
 
@@ -69,6 +69,7 @@ dotnet test LegalDocSystem.IntegrationTests
 | `PlatformAdminControllerTests` | SuperAdmin can list/get companies; CompanyOwner gets 403 (4 tests) |
 | `DocumentControllerTests` | Document endpoints (18 tests) |
 | `ForwardedHeadersTests` | Callers can't fake the client IP the rate limiter uses (3 tests) |
+| `RateLimitPolicyTests` | Which rate limit applies to login, refresh and other endpoints (4 tests) |
 
 ### Test credentials
 

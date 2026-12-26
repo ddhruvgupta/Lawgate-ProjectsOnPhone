@@ -21,10 +21,15 @@ const session = (token: string) => ({ status: 200, data: { success: true, data: 
 const authorized = (token: string, data: unknown) => (config: InternalAxiosRequestConfig) =>
   config.headers.Authorization === `Bearer ${token}` ? { status: 200, data } : { status: 401 }
 
+let location: { href: string }
+
 beforeEach(() => {
   calls.length = 0
-  localStorage.clear()
   apiService.clearSession()
+  localStorage.clear()
+  localStorage.setItem(SESSION_KEY, '1')
+  location = { href: '/projects' }
+  vi.stubGlobal('location', location) // jsdom can't navigate
 })
 
 describe('apiService session handling', () => {
@@ -47,10 +52,10 @@ describe('apiService session handling', () => {
   })
 
   it('keeps the session when the refresh fails for a reason other than 401', async () => {
-    localStorage.setItem(SESSION_KEY, '1')
     routes = { '/auth/refresh': () => ({ status: 503 }), '/projects': () => ({ status: 401 }) }
     await expect(apiService.getProjects()).rejects.toThrow()
     expect(localStorage.getItem(SESSION_KEY)).toBe('1')
+    expect(location.href).toBe('/projects')
   })
 
   it('logs out only after a running refresh, so its new cookie is the one cleared', async () => {
@@ -65,5 +70,22 @@ describe('apiService session handling', () => {
     finishRefresh()
     await Promise.all([refresh, logout])
     expect(calls).toEqual(['/auth/refresh', '/auth/logout'])
+    // A page load, not a route change, so cached data doesn't reach the next user.
+    expect(location.href).toBe('/login')
+  })
+
+  it('ends the session again if another tab signed out during a refresh', async () => {
+    const onRefreshed = vi.fn()
+    apiService.onSessionRefreshed = onRefreshed
+    routes = {
+      '/auth/refresh': () => {
+        localStorage.removeItem(SESSION_KEY) // the other tab
+        return session('new')
+      },
+      '/auth/logout': () => ({ status: 200 }),
+    }
+    await expect(apiService.refreshSession()).rejects.toThrow('Signed out')
+    expect(calls).toEqual(['/auth/refresh', '/auth/logout'])
+    expect(onRefreshed).not.toHaveBeenCalled()
   })
 })

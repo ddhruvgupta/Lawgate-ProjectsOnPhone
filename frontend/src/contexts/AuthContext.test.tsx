@@ -7,6 +7,7 @@ import type { User } from '../types/auth'
 const apiService = vi.hoisted(() => ({
   refreshSession: vi.fn(),
   clearSession: vi.fn(),
+  endSession: vi.fn(),
   logout: vi.fn(),
   onSessionRefreshed: null as ((session: { token: string; user: User }) => void) | null,
 }))
@@ -135,9 +136,6 @@ describe('AuthContext — logout', () => {
     apiService.logout.mockRejectedValueOnce(new Error('offline'))
     await act(async () => screen.getByText('log out').click())
     expect(text('authenticated')).toBe('true')
-
-    await act(async () => screen.getByText('log out').click())
-    expect(text('authenticated')).toBe('false')
   })
 })
 
@@ -193,6 +191,8 @@ describe('AuthContext — cross-tab sync', () => {
     otherTabSets(null)
     expect(text('authenticated')).toBe('false')
     expect(text('email')).toBe('null')
+    // Reloads the page, which drops the cached data of the user who left.
+    expect(apiService.endSession).toHaveBeenCalledOnce()
   })
 
   it('ignores storage events for unrelated keys', () => {

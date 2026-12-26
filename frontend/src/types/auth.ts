@@ -46,7 +46,7 @@ export interface AuthContextType {
   token: string | null;
   login: (email: string, password: string) => Promise<void>;
   register: (data: RegisterRequest) => Promise<void>;
-  /** Rejects if the server couldn't end the session; the user is then still signed in. */
+  /** Loads the login page. Rejects if the server couldn't end the session; the user is then still signed in. */
   logout: () => Promise<void>;
   forgotPassword: (email: string) => Promise<void>;
   resetPassword: (token: string, newPassword: string, confirmPassword: string) => Promise<void>;

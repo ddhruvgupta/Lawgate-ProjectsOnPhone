@@ -44,13 +44,33 @@ public class AuthService : IAuthService
 
     private static readonly TimeSpan RefreshTokenReuseGrace = TimeSpan.FromSeconds(30);
 
-    // Adds a session for the user; the caller saves.
-    private (string Token, DateTime ExpiresAt) AddRefreshToken(int userId)
+    // Adds a session for the user and builds the reply; the caller saves.
+    private TokenResponseDto StartSession(User user)
     {
-        var token = _jwtTokenService.GenerateRefreshToken();
-        var expiresAt = DateTime.UtcNow.AddDays(7);
-        _context.RefreshTokens.Add(new RefreshToken { UserId = userId, TokenHash = HashRefreshToken(token), ExpiresAt = expiresAt });
-        return (token, expiresAt);
+        var refreshToken = _jwtTokenService.GenerateRefreshToken();
+        var refreshTokenExpiresAt = DateTime.UtcNow.AddDays(7);
+        _context.RefreshTokens.Add(new RefreshToken { UserId = user.Id, TokenHash = HashRefreshToken(refreshToken), ExpiresAt = refreshTokenExpiresAt });
+
+        return new TokenResponseDto
+        {
+            Token = _jwtTokenService.GenerateToken(user.Id, user.Email, user.Role.ToString(), user.CompanyId),
+            RefreshToken = refreshToken,
+            RefreshTokenExpiresAt = refreshTokenExpiresAt,
+            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
+            User = new UserDto
+            {
+                Id = user.Id,
+                CompanyId = user.CompanyId,
+                FirstName = user.FirstName,
+                LastName = user.LastName,
+                Email = user.Email,
+                Phone = user.Phone,
+                Role = user.Role.ToString(),
+                CompanyName = user.Company.Name,
+                IsActive = user.IsActive,
+                IsEmailVerified = user.IsEmailVerified
+            }
+        };
     }
 
     private static string GenerateSecureToken() => TokenHelper.GenerateSecureToken();
@@ -131,14 +151,7 @@ public class AuthService : IAuthService
             user.EmailVerificationToken = HashToken(rawVerificationToken);
             user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
 
-            // Generate tokens
-            var token = _jwtTokenService.GenerateToken(
-                user.Id,
-                user.Email,
-                user.Role.ToString(),
-                user.CompanyId);
-
-            var (refreshToken, refreshTokenExpiry) = AddRefreshToken(user.Id);
+            var response = StartSession(user);
             await _context.SaveChangesAsync();
 
             // Send verification email (fire-and-forget — must not block the registration response)
@@ -153,26 +166,7 @@ public class AuthService : IAuthService
                 catch (Exception emailEx) { logger.LogError(emailEx, "Failed to send verification email to {Email}", registrationEmail); }
             });
 
-            return new TokenResponseDto
-            {
-                Token = token,
-                RefreshToken = refreshToken,
-                RefreshTokenExpiresAt = refreshTokenExpiry,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
-                User = new UserDto
-                {
-                    Id = user.Id,
-                    CompanyId = user.CompanyId,
-                    FirstName = user.FirstName,
-                    LastName = user.LastName,
-                    Email = user.Email,
-                    Phone = user.Phone,
-                    Role = user.Role.ToString(),
-                    CompanyName = company.Name,
-                    IsActive = user.IsActive,
-                    IsEmailVerified = user.IsEmailVerified
-                }
-            };
+            return response;
         }
         catch (Exception ex)
         {
@@ -222,38 +216,12 @@ public class AuthService : IAuthService
             // Update last login
             user.LastLoginAt = DateTime.UtcNow;
 
-            // Generate tokens
-            var token = _jwtTokenService.GenerateToken(
-                user.Id,
-                user.Email,
-                user.Role.ToString(),
-                user.CompanyId);
-
-            var (refreshToken, refreshTokenExpiry) = AddRefreshToken(user.Id);
+            var response = StartSession(user);
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("User logged in: {Email}", user.Email);
 
-            return new TokenResponseDto
-            {
-                Token = token,
-                RefreshToken = refreshToken,
-                RefreshTokenExpiresAt = refreshTokenExpiry,
-                ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
-                User = new UserDto
-                {
-                    Id = user.Id,
-                    CompanyId = user.CompanyId,
-                    FirstName = user.FirstName,
-                    LastName = user.LastName,
-                    Email = user.Email,
-                    Phone = user.Phone,
-                    Role = user.Role.ToString(),
-                    CompanyName = user.Company.Name,
-                    IsActive = user.IsActive,
-                    IsEmailVerified = user.IsEmailVerified
-                }
-            };
+            return response;
         }
         catch (UnauthorizedAccessException)
         {
@@ -300,8 +268,7 @@ public class AuthService : IAuthService
         if (!user.IsActive || !user.Company.IsActive)
             throw new UnauthorizedAccessException("User or company account is inactive");
 
-        var newAccessToken = _jwtTokenService.GenerateToken(user.Id, user.Email, user.Role.ToString(), user.CompanyId);
-        var (newRefreshToken, newRefreshTokenExpiry) = AddRefreshToken(user.Id);
+        var response = StartSession(user);
 
         // Retire the used token shortly rather than at once: two tabs can refresh together, and a
         // reload can abort the response carrying the new cookie. Never extends an earlier expiry.
@@ -321,26 +288,7 @@ public class AuthService : IAuthService
 
         _logger.LogInformation("Refresh token rotated for user: {Email}", user.Email);
 
-        return new TokenResponseDto
-        {
-            Token = newAccessToken,
-            RefreshToken = newRefreshToken,
-            RefreshTokenExpiresAt = newRefreshTokenExpiry,
-            ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
-            User = new UserDto
-            {
-                Id = user.Id,
-                CompanyId = user.CompanyId,
-                FirstName = user.FirstName,
-                LastName = user.LastName,
-                Email = user.Email,
-                Phone = user.Phone,
-                Role = user.Role.ToString(),
-                CompanyName = user.Company.Name,
-                IsActive = user.IsActive,
-                IsEmailVerified = user.IsEmailVerified
-            }
-        };
+        return response;
     }
 
     public async Task ForgotPasswordAsync(string email)

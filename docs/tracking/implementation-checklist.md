@@ -148,9 +148,9 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Testing Setup
 - [x] Setup backend unit tests (xUnit) — 105 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 132 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 133 tests, all passing
 - [x] Create sample tests
-- [x] Setup integration tests — 81 tests, all passing (xUnit + Testcontainers)
+- [x] Setup integration tests — 85 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
 
 ## Phase 6: Advanced Features ✅ COMPLETE
@@ -160,7 +160,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Implement audit logging
 - [x] Add email verification (backend service + frontend pages + routes)
 - [x] Add password reset functionality (forgot-password + reset-password endpoints)
-- [x] Implement rate limiting, per client IP (auth: 10/min, global: 100/min) — was one shared counter for all callers until PR #52
+- [x] Implement rate limiting (auth: 10/min per client IP; global: 100/min per signed-in user, else per IP) — was one shared counter until PR #52, and the auth limit was overridden by the global one until PR #55
 - [x] Add request/response compression
 - [x] Add caching layer (IMemoryCache on CompanyService — 5-min TTL with cache invalidation on update)
 - [x] Add API documentation (XML doc comments on all controllers; wired into Swagger)
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (81), frontend type-check + lint + unit tests (125) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (85), frontend type-check + lint + unit tests (125) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
@@ -382,7 +382,8 @@ Found while updating this checklist:
 - Invited users get one email; its "Accept Invitation" button verifies the address, and the link lasts 7 days
 - `/resend-verification` works for signed-out users
 - `/verify-email` marks only the account the link belongs to, and offers "Try again" on temporary failures
-- Rate limits are counted per client IP
+- Rate limits are counted per client IP; since PR #55 the general limit is per signed-in user, and the 10/min auth limit really applies
+- Signing out reloads the page, so cached data doesn't reach the next user on that computer (PR #55)
 
 **Recently Completed** (May 2026):
 - Document upload pipeline fixed, storage quota bar, responsive sidebar (PR #44)

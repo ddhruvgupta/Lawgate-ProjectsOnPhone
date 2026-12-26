@@ -49,7 +49,7 @@ class ApiService {
             await this.refreshSession();
           } catch (refreshError) {
             // Only a 401 means the session is over; a network error or 5xx may pass.
-            if (isAxiosError(refreshError) && refreshError.response?.status === 401) this._clearAuthAndRedirect();
+            if (isAxiosError(refreshError) && refreshError.response?.status === 401) await this.endSession();
             return Promise.reject(error);
           }
           return this.api(originalRequest);
@@ -60,8 +60,14 @@ class ApiService {
     );
   }
 
-  private _clearAuthAndRedirect() {
+  /**
+   * Leaves for the login page once the session is over. A full page load, so data cached
+   * for this user is gone before someone else signs in.
+   */
+  async endSession(): Promise<void> {
     this.clearSession();
+    // Let a running refresh finish, so it can undo the cookie it sets; see refreshSession().
+    await this.refreshing?.catch(() => {});
     window.location.href = '/login';
   }
 
@@ -75,7 +81,12 @@ class ApiService {
   refreshSession(): Promise<TokenResponse> {
     this.refreshing ??= this.api
       .post<ApiResponse<TokenResponse>>('/auth/refresh')
-      .then(({ data }) => {
+      .then(async ({ data }) => {
+        if (localStorage.getItem(SESSION_KEY) === null) {
+          // Another tab signed out meanwhile, and this response just set a new cookie.
+          await this.api.post('/auth/logout');
+          throw new Error('Signed out in another tab');
+        }
         if (!data.data) throw new Error(data.message || 'Session refresh failed');
         this.accessToken = data.data.token;
         this.onSessionRefreshed?.(data.data);
@@ -111,7 +122,7 @@ class ApiService {
     // A refresh finishing after the logout would set a new cookie and sign the user back in.
     await this.refreshing?.catch(() => {});
     await this.api.post('/auth/logout');
-    this.clearSession();
+    await this.endSession();
   }
 
   async getCurrentUser(): Promise<ApiResponse<User>> {

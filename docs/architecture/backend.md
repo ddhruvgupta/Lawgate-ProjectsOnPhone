@@ -19,7 +19,7 @@
 | Database migrations (2, flattened) | ✅ Complete |
 | Development seed data | ✅ Complete |
 | Unit tests (105 passing) | ✅ Complete |
-| Integration tests (81 passing) | ✅ Complete |
+| Integration tests (85 passing) | ✅ Complete |
 | Email verification / password reset | ✅ Complete |
 | Rate limiting | ✅ Complete |
 
@@ -289,7 +289,7 @@ The refresh token travels only in the `refresh_token` cookie: `HttpOnly; Secure;
 - **Multi-tenancy**: Every EF Core query filtered by `CompanyId` — users can only see their company's data
 - **RBAC**: Role checked at controller level (`[Authorize(Roles = "...")]`)
 - **Email verification**: Login is blocked until email address is verified
-- **Rate limiting**: fixed window per client IP — auth endpoints: 10 req/min; all other endpoints, `/auth/refresh` and `/auth/logout`: 100 req/min. On App Service the IP comes from `X-Forwarded-For`; elsewhere that header is ignored, because callers could fake it
+- **Rate limiting**: fixed window — auth endpoints: 10 req/min per client IP; all other endpoints, `/auth/refresh` and `/auth/logout`: 100 req/min per signed-in user, or per IP when signed out. On App Service the IP comes from `X-Forwarded-For`; elsewhere that header is ignored, because callers could fake it
 - **Invitations**: the invite email links to `/verify-email`; the token lasts 7 days (24 hours for sign-up and resend) and only its hash is stored
 - **Security headers**: `X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`
 - **Input sanitization**: `InputSanitizationMiddleware` strips HTML/script tags from all JSON request bodies
