@@ -4,9 +4,9 @@
 
 | Suite | Framework | Location | Tests |
 |-------|-----------|----------|-------|
-| Backend unit tests | xUnit + EF Core InMemory | `backend/LegalDocSystem.UnitTests/` | 102 |
-| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 78 |
-| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 125 |
+| Backend unit tests | xUnit + EF Core InMemory | `backend/LegalDocSystem.UnitTests/` | 105 |
+| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 81 |
+| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 132 |
 
 ---
 
@@ -27,7 +27,7 @@ dotnet test LegalDocSystem.UnitTests
 
 | Test class | Tests |
 |------------|-------|
-| `AuthServiceTests` | Register (company created, user created, role, email unverified, hashed password, token returned, email sent, null phone, duplicate company email, duplicate user email); login (valid, wrong password, unknown, unverified, inactive); refresh token (invalid, expired); forgot/reset password; email verification; resend verification (36 tests) |
+| `AuthServiceTests` | Register (company created, user created, role, email unverified, hashed password, token returned, email sent, null phone, duplicate company email, duplicate user email); login (valid, wrong password, unknown, unverified, inactive); refresh token (invalid, expired, reuse grace); logout; forgot/reset password; email verification; resend verification (38 tests) |
 | `ProjectServiceTests` | GetProjects (empty, company isolation, descending order, document count); GetProject (valid, 404, wrong company 404); CreateProject (all fields, DateOnly dates, null dates, status); UpdateProject (all fields + audit, 404, wrong company 404); DeleteProject (removes from DB, 404, wrong company 404) (17 tests) |
 | `UserServiceTests` | List scoped to company; duplicate email; hashed password; toggle active; invite email link and 7-day token (6 tests) |
 | `DocumentServiceTests` | Document upload, confirm, download and delete (22 tests) |
@@ -63,7 +63,7 @@ dotnet test LegalDocSystem.IntegrationTests
 
 | Test class | Tests |
 |------------|-------|
-| `AuthControllerTests` | Register (200+token, persists user, email unverified, trial company, with/without phone, missing fields 400, invalid email 400, short password 400, duplicate emails 400); login; refresh token; forgot/reset password; verify email; resend verification (29 tests) |
+| `AuthControllerTests` | Register (200+token, persists user, email unverified, trial company, with/without phone, missing fields 400, invalid email 400, short password 400, duplicate emails 400); login; refresh cookie; logout; forgot/reset password; verify email; resend verification (32 tests) |
 | `ProjectControllerTests` | Auth (401 without token on all mutations); get list; get by id; get 404; get correct fields; create minimal/full/with-dates; create missing name 400; create writes audit log; update 200; update 404; update missing name 400; update clears dates; delete 204; delete then 404; delete 404; delete as User 403 (20 tests) |
 | `UserControllerTests` | List; get; create; toggle active (4 tests) |
 | `PlatformAdminControllerTests` | SuperAdmin can list/get companies; CompanyOwner gets 403 (4 tests) |

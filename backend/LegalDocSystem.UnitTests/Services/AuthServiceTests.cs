@@ -33,13 +33,13 @@ public class AuthServiceTests : IDisposable
         _jwtTokenService = Substitute.For<IJwtTokenService>();
         _jwtTokenService.GenerateToken(Arg.Any<int>(), Arg.Any<string>(), Arg.Any<string>(), Arg.Any<int>())
             .Returns("fake-jwt-token");
-        _jwtTokenService.GenerateRefreshToken().Returns("fake-refresh-token");
+        _jwtTokenService.GenerateRefreshToken().Returns(_ => $"fake-refresh-token-{Guid.NewGuid()}");
 
         _emailService = Substitute.For<IEmailService>();
 
         var inMemorySettings = new Dictionary<string, string?>
         {
-            { "Jwt:ExpiryMinutes", "1440" },
+            { "Jwt:ExpiryMinutes", "15" },
             { "App:FrontendBaseUrl", "http://localhost:5173" }
         };
         _configuration = new ConfigurationBuilder()
@@ -493,7 +493,7 @@ public class AuthServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task ResetPasswordAsync_WithValidToken_ClearsRefreshToken()
+    public async Task ResetPasswordAsync_WithValidToken_EndsAllSessions()
     {
         // Arrange
         var company = CreateAndSaveActiveCompany();
@@ -501,17 +501,15 @@ public class AuthServiceTests : IDisposable
         var user = CreateAndSaveUser(company.Id, "owner@test.com", "Test@1234");
         user.ResetToken = HashToken(rawToken);
         user.ResetTokenExpiry = DateTime.UtcNow.AddHours(1);
-        user.RefreshToken = "some-old-refresh-token";
-        user.RefreshTokenExpiry = DateTime.UtcNow.AddDays(7);
+        AddSession(user.Id, "laptop", DateTime.UtcNow.AddDays(7));
+        AddSession(user.Id, "phone", DateTime.UtcNow.AddDays(7));
         await _context.SaveChangesAsync();
 
         // Act
         await _sut.ResetPasswordAsync(rawToken, "NewPassword@1234");
 
         // Assert
-        var updated = await _context.Users.FindAsync(user.Id);
-        updated!.RefreshToken.Should().BeNull();
-        updated.RefreshTokenExpiry.Should().BeNull();
+        _context.RefreshTokens.Should().BeEmpty();
     }
 
     [Fact]
@@ -644,7 +642,47 @@ public class AuthServiceTests : IDisposable
             .SendEmailVerificationAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<string>());
     }
 
-    // ─── RefreshToken (error paths only — happy path requires a real DB for atomic SQL UPDATE) ──
+    // ─── RefreshToken ──────────────────────────────────────────────────────
+    private RefreshToken AddSession(int userId, string rawToken, DateTime expiresAt)
+    {
+        var session = new RefreshToken { UserId = userId, TokenHash = HashToken(rawToken), ExpiresAt = expiresAt };
+        _context.RefreshTokens.Add(session);
+        return session;
+    }
+
+    [Fact]
+    public async Task RefreshTokenAsync_RetiresUsedTokenAfterGrace_AndReuseDoesNotExtendIt()
+    {
+        var company = CreateAndSaveActiveCompany();
+        var user = CreateAndSaveUser(company.Id, "owner@test.com", "Test@1234");
+        var session = AddSession(user.Id, "raw", DateTime.UtcNow.AddDays(7));
+        await _context.SaveChangesAsync();
+
+        // A second tab refreshing with the same cookie must not be signed out.
+        var first = await _sut.RefreshTokenAsync("raw");
+        var retiredAt = session.ExpiresAt;
+        var second = await _sut.RefreshTokenAsync("raw");
+
+        second.RefreshToken.Should().NotBe(first.RefreshToken);
+        retiredAt.Should().BeCloseTo(DateTime.UtcNow.AddSeconds(30), TimeSpan.FromSeconds(10));
+        session.ExpiresAt.Should().Be(retiredAt);
+    }
+
+    [Fact]
+    public async Task LogoutAsync_EndsOnlyThatSession()
+    {
+        var company = CreateAndSaveActiveCompany();
+        var user = CreateAndSaveUser(company.Id, "owner@test.com", "Test@1234");
+        AddSession(user.Id, "laptop", DateTime.UtcNow.AddDays(7));
+        AddSession(user.Id, "phone", DateTime.UtcNow.AddDays(7));
+        await _context.SaveChangesAsync();
+
+        await _sut.LogoutAsync("laptop");
+
+        await _sut.Invoking(x => x.RefreshTokenAsync("laptop")).Should().ThrowAsync<UnauthorizedAccessException>();
+        await _sut.Invoking(x => x.RefreshTokenAsync("phone")).Should().NotThrowAsync();
+    }
+
     [Fact]
     public async Task RefreshTokenAsync_WithInvalidToken_ThrowsUnauthorizedAccessException()
     {
@@ -662,8 +700,7 @@ public class AuthServiceTests : IDisposable
         var company = CreateAndSaveActiveCompany();
         const string rawToken = "expired-refresh-token";
         var user = CreateAndSaveUser(company.Id, "owner@test.com", "Test@1234");
-        user.RefreshToken = HashToken(rawToken);
-        user.RefreshTokenExpiry = DateTime.UtcNow.AddDays(-1); // expired
+        AddSession(user.Id, rawToken, DateTime.UtcNow.AddDays(-1)); // expired
         await _context.SaveChangesAsync();
 
         // Act

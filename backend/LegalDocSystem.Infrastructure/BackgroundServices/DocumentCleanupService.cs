@@ -37,10 +37,26 @@ public class DocumentCleanupService : BackgroundService
                 _logger.LogError(ex, "Error occurred while cleaning up pending documents.");
             }
 
+            try
+            {
+                await DeleteExpiredRefreshTokensAsync(stoppingToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error occurred while deleting expired refresh tokens.");
+            }
+
             await Task.Delay(_checkInterval, stoppingToken);
         }
 
         _logger.LogInformation("Document Cleanup Service is stopping.");
+    }
+
+    private async Task DeleteExpiredRefreshTokensAsync(CancellationToken stoppingToken)
+    {
+        using var scope = _serviceProvider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await context.RefreshTokens.Where(t => t.ExpiresAt < DateTime.UtcNow).ExecuteDeleteAsync(stoppingToken);
     }
 
     private async Task CleanupPendingDocumentsAsync(CancellationToken stoppingToken)

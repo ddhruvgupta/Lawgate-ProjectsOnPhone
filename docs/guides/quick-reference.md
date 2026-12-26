@@ -180,7 +180,7 @@ All seeded users have `IsEmailVerified = true`.
 
 ### Authentication
 - `POST /api/auth/register` — Register new company + owner
-- `POST /api/auth/login` — Login (returns access + refresh token)
+- `POST /api/auth/login` — Login (returns the access token, sets the refresh cookie)
 - `POST /api/auth/refresh` — Refresh access token
 - `GET  /api/auth/me` — Get current user
 - `POST /api/auth/forgot-password` — Request password reset email

@@ -105,7 +105,7 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
         }
         {
           name: 'Jwt__ExpiryMinutes'
-          value: '1440'
+          value: '15'
         }
         // Blob Storage — connection string via Key Vault reference
         // ASP.NET Core maps the env var ConnectionStrings__BlobStorage to the

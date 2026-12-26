@@ -7,6 +7,8 @@ public interface IAuthService
     Task<TokenResponseDto> RegisterAsync(RegisterDto registerDto);
     Task<TokenResponseDto> LoginAsync(LoginDto loginDto);
     Task<TokenResponseDto> RefreshTokenAsync(string refreshToken);
+    /// <summary>Ends the session the refresh token belongs to. Does nothing if it is unknown.</summary>
+    Task LogoutAsync(string refreshToken);
     Task<bool> ValidateTokenAsync(string token);
     Task ForgotPasswordAsync(string email);
     Task<bool> ResetPasswordAsync(string token, string newPassword);

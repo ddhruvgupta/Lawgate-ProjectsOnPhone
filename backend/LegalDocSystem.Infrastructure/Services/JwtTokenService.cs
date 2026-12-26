@@ -22,7 +22,7 @@ public class JwtTokenService : IJwtTokenService
         _secretKey = _configuration["Jwt:SecretKey"] ?? throw new ArgumentNullException("Jwt:SecretKey");
         _issuer = _configuration["Jwt:Issuer"] ?? throw new ArgumentNullException("Jwt:Issuer");
         _audience = _configuration["Jwt:Audience"] ?? throw new ArgumentNullException("Jwt:Audience");
-        _expiryMinutes = int.Parse(_configuration["Jwt:ExpiryMinutes"] ?? "1440");
+        _expiryMinutes = int.Parse(_configuration["Jwt:ExpiryMinutes"] ?? "15");
     }
 
     public string GenerateToken(int userId, string email, string role, int companyId)

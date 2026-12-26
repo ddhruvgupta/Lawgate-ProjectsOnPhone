@@ -32,7 +32,7 @@ public class AuthService : IAuthService
         _jwtTokenService = jwtTokenService;
         _emailService = emailService;
         _logger = logger;
-        _jwtExpiryMinutes = int.Parse(configuration["Jwt:ExpiryMinutes"] ?? "1440");
+        _jwtExpiryMinutes = int.Parse(configuration["Jwt:ExpiryMinutes"] ?? "15");
         _frontendBaseUrl = configuration["App:FrontendBaseUrl"] ?? "http://localhost:5173";
         _tierStorageLimits = tierStorageLimits.Value;
     }
@@ -41,6 +41,17 @@ public class AuthService : IAuthService
 
     // Keep backward-compat alias used by refresh token logic
     private static string HashRefreshToken(string token) => TokenHelper.HashToken(token);
+
+    private static readonly TimeSpan RefreshTokenReuseGrace = TimeSpan.FromSeconds(30);
+
+    // Adds a session for the user; the caller saves.
+    private (string Token, DateTime ExpiresAt) AddRefreshToken(int userId)
+    {
+        var token = _jwtTokenService.GenerateRefreshToken();
+        var expiresAt = DateTime.UtcNow.AddDays(7);
+        _context.RefreshTokens.Add(new RefreshToken { UserId = userId, TokenHash = HashRefreshToken(token), ExpiresAt = expiresAt });
+        return (token, expiresAt);
+    }
 
     private static string GenerateSecureToken() => TokenHelper.GenerateSecureToken();
 
@@ -127,11 +138,7 @@ public class AuthService : IAuthService
                 user.Role.ToString(),
                 user.CompanyId);
 
-            var refreshToken = _jwtTokenService.GenerateRefreshToken();
-            var refreshTokenExpiry = DateTime.UtcNow.AddDays(7);
-
-            user.RefreshToken = HashRefreshToken(refreshToken);
-            user.RefreshTokenExpiry = refreshTokenExpiry;
+            var (refreshToken, refreshTokenExpiry) = AddRefreshToken(user.Id);
             await _context.SaveChangesAsync();
 
             // Send verification email (fire-and-forget — must not block the registration response)
@@ -150,6 +157,7 @@ public class AuthService : IAuthService
             {
                 Token = token,
                 RefreshToken = refreshToken,
+                RefreshTokenExpiresAt = refreshTokenExpiry,
                 ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
                 User = new UserDto
                 {
@@ -221,11 +229,7 @@ public class AuthService : IAuthService
                 user.Role.ToString(),
                 user.CompanyId);
 
-            var refreshToken = _jwtTokenService.GenerateRefreshToken();
-            var refreshTokenExpiry = DateTime.UtcNow.AddDays(7);
-
-            user.RefreshToken = HashRefreshToken(refreshToken);
-            user.RefreshTokenExpiry = refreshTokenExpiry;
+            var (refreshToken, refreshTokenExpiry) = AddRefreshToken(user.Id);
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("User logged in: {Email}", user.Email);
@@ -234,6 +238,7 @@ public class AuthService : IAuthService
             {
                 Token = token,
                 RefreshToken = refreshToken,
+                RefreshTokenExpiresAt = refreshTokenExpiry,
                 ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
                 User = new UserDto
                 {
@@ -261,35 +266,58 @@ public class AuthService : IAuthService
         }
     }
 
+    public async Task LogoutAsync(string refreshToken)
+    {
+        var tokenHash = HashRefreshToken(refreshToken);
+        var session = await _context.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == tokenHash);
+        if (session == null)
+            return;
+
+        _context.RefreshTokens.Remove(session);
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // Already removed by a parallel logout or password reset.
+        }
+    }
+
     public async Task<TokenResponseDto> RefreshTokenAsync(string refreshToken)
     {
         var tokenHash = HashRefreshToken(refreshToken);
 
-        var user = await _context.Users
-            .Include(u => u.Company)
-            .FirstOrDefaultAsync(u => u.RefreshToken == tokenHash);
+        var session = await _context.RefreshTokens
+            .Include(t => t.User).ThenInclude(u => u.Company)
+            .FirstOrDefaultAsync(t => t.TokenHash == tokenHash);
 
-        if (user == null || user.RefreshTokenExpiry == null || user.RefreshTokenExpiry < DateTime.UtcNow)
+        if (session == null || session.ExpiresAt < DateTime.UtcNow)
             throw new UnauthorizedAccessException("Invalid or expired refresh token");
+
+        var user = session.User;
 
         if (!user.IsActive || !user.Company.IsActive)
             throw new UnauthorizedAccessException("User or company account is inactive");
 
         var newAccessToken = _jwtTokenService.GenerateToken(user.Id, user.Email, user.Role.ToString(), user.CompanyId);
-        var newRefreshToken = _jwtTokenService.GenerateRefreshToken();
-        var newRefreshTokenHash = HashRefreshToken(newRefreshToken);
-        var newRefreshTokenExpiry = DateTime.UtcNow.AddDays(7);
+        var (newRefreshToken, newRefreshTokenExpiry) = AddRefreshToken(user.Id);
 
-        // Atomic rotation: only update if the stored hash still matches (prevents replay attacks)
-        var rowsAffected = await _context.Database.ExecuteSqlInterpolatedAsync(
-            $@"UPDATE ""Users""
-               SET ""RefreshToken"" = {newRefreshTokenHash},
-                   ""RefreshTokenExpiry"" = {newRefreshTokenExpiry}
-             WHERE ""Id"" = {user.Id}
-               AND ""RefreshToken"" = {tokenHash}");
+        // Retire the used token shortly rather than at once: two tabs can refresh together, and a
+        // reload can abort the response carrying the new cookie. Never extends an earlier expiry.
+        var graceEnd = DateTime.UtcNow.Add(RefreshTokenReuseGrace);
+        if (session.ExpiresAt > graceEnd)
+            session.ExpiresAt = graceEnd;
 
-        if (rowsAffected == 0)
+        try
+        {
+            await _context.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // The session was ended (logout, password reset) while this request ran.
             throw new UnauthorizedAccessException("Invalid or expired refresh token");
+        }
 
         _logger.LogInformation("Refresh token rotated for user: {Email}", user.Email);
 
@@ -297,6 +325,7 @@ public class AuthService : IAuthService
         {
             Token = newAccessToken,
             RefreshToken = newRefreshToken,
+            RefreshTokenExpiresAt = newRefreshTokenExpiry,
             ExpiresAt = DateTime.UtcNow.AddMinutes(_jwtExpiryMinutes),
             User = new UserDto
             {
@@ -358,8 +387,8 @@ public class AuthService : IAuthService
         user.ResetToken = null;
         user.ResetTokenExpiry = null;
         // Invalidate all existing refresh tokens on password reset
-        user.RefreshToken = null;
-        user.RefreshTokenExpiry = null;
+        _context.RefreshTokens.RemoveRange(
+            await _context.RefreshTokens.Where(t => t.UserId == user.Id).ToListAsync());
         await _context.SaveChangesAsync();
 
         _logger.LogInformation("Password reset successful for user: {Email}", user.Email);

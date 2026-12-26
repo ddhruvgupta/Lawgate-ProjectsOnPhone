@@ -147,10 +147,10 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Test container networking
 
 ### Testing Setup
-- [x] Setup backend unit tests (xUnit) — 102 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 125 tests, all passing
+- [x] Setup backend unit tests (xUnit) — 105 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 132 tests, all passing
 - [x] Create sample tests
-- [x] Setup integration tests — 78 tests, all passing (xUnit + Testcontainers)
+- [x] Setup integration tests — 81 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
 
 ## Phase 6: Advanced Features ✅ COMPLETE
@@ -177,7 +177,7 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Security Hardening
 - [x] Review and fix security vulnerabilities (OWASP Top 10 review completed)
-- [x] Implement CSRF protection (JWT Bearer-only auth prevents cross-origin forgery; CSRF posture documented in SecurityHeadersMiddleware)
+- [x] Implement CSRF protection (API calls use JWT Bearer; the refresh cookie is Partitioned and read only by `/auth/refresh` and `/auth/logout`; CSRF posture documented in SecurityHeadersMiddleware)
 - [x] Add rate limiting on API (fixed window per client IP on auth + global endpoints; `X-Forwarded-For` trusted only on App Service)
 - [x] Setup security headers (X-Content-Type-Options, X-Frame-Options, CSP, Referrer-Policy, CORP, Permissions-Policy)
 - [x] Implement input sanitization (InputSanitizationMiddleware strips HTML/script tags from all JSON request bodies)
@@ -194,7 +194,7 @@ Use this checklist to track your progress in implementing the full application.
 ### ✅ All Production-Blocking Gaps Resolved (March 2026)
 
 - [x] **Email verification enforced at login** — `LoginAsync` blocks login and throws `UnauthorizedAccessException` for unverified users; frontend shows resend-verification link on login error.
-- [x] **DTO validation attributes added** — `LoginDto`, `RegisterDto`, `RefreshTokenRequest` all have `[Required]`, `[EmailAddress]`, `[MinLength]`, `[Phone]` annotations; `ModelState.IsValid` now catches bad input.
+- [x] **DTO validation attributes added** — `LoginDto` and `RegisterDto` have `[Required]`, `[EmailAddress]`, `[MinLength]`, `[Phone]` annotations; `ModelState.IsValid` now catches bad input.
 - [x] **TestController removed** — Unauthenticated seed endpoint `api/test/seed-company` deleted.
 - [x] **`UserDto` includes `IsEmailVerified`** — Returned in every token response; frontend shows a warning banner on dashboard and a resend link on login when unverified.
 - [x] **JWT secret removed from appsettings.json** — `SecretKey` is now empty in `appsettings.json`; populated via user-secrets/Key Vault; startup throws `InvalidOperationException` if missing.
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (102), integration tests (78), frontend type-check + lint + unit tests (125) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (81), frontend type-check + lint + unit tests (125) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
@@ -250,9 +250,10 @@ To recreate them, add in **GitHub → Settings → Secrets and variables → Act
 ### Open Findings
 From the [2026-05-09 SDET run](../testing/sdet-test-results-2026-05-09.md), re-checked against the code on 2026-12-26:
 
-- [ ] **SEC-001 (critical)** — JWT and refresh token are stored in `localStorage`; should be `HttpOnly` cookies
-- [ ] **SEC-002 (critical)** — access token lives 24 hours (`Jwt__ExpiryMinutes` = 1440); should be 15 minutes or less
-- [ ] **SEC-003 (high)** — user object (name, email, phone) is stored in `localStorage`
+- [x] **SEC-001 (critical)** — refresh token is now in an `HttpOnly` cookie and the access token only in memory
+- [ ] **SEC-002 (critical)** — access token lifetime is 15 minutes in code and Bicep, but the live App Service setting `Jwt__ExpiryMinutes` = 1440 overrides it. Set it to 15 after the SEC-001 fix is deployed
+- [x] **SEC-003 (high)** — user object is no longer stored in `localStorage`; it is fetched on page load
+- [ ] Refresh cookie is `SameSite=None; Partitioned` because the frontend and API are on different sites. Move both to one custom domain and switch to `Strict`; until then, browsers that block third-party cookies and lack `Partitioned` support ask for a sign-in after every reload
 - [ ] **UI-002 (medium)** — "Add Team Member" modal can overflow small screens (fixed for "New Project")
 - [ ] **UI-003 (low)** — `AuthContext` logs login and registration errors to the console in production
 - [ ] Confirm the temporary DB firewall rule `sdet-local-temp` on `lawgate-prod-db-dztku2` was removed (command is in the SDET results)
@@ -261,7 +262,7 @@ From the [2026-05-09 SDET run](../testing/sdet-test-results-2026-05-09.md), re-c
 
 Found while updating this checklist:
 
-- [ ] **Upload links are written to the logs** — `DocumentService.GenerateUploadUrl` logs the full SAS URL, which lets anyone who can read the logs write to that blob until it expires (15–120 min). Log the blob name only
+- [x] **Upload links were written to the logs** — `DocumentService` now logs only the container, blob name and expiry (PR #54)
 
 ## Phase 8: Production Launch
 
@@ -426,7 +427,7 @@ Found while updating this checklist:
 
 **Next Steps**:
 1. Run the unticked checks under "Post-Deployment Verification"
-2. Fix SEC-001, SEC-002 and the logged upload links
+2. Finish SEC-002: set `Jwt__ExpiryMinutes` to 15 on the live App Service
 3. Decide on and schedule the PR #51 cutover
 
 ---

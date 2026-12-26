@@ -13,6 +13,7 @@ public class ApplicationDbContext : DbContext
     // DbSets
     public DbSet<Company> Companies { get; set; }
     public DbSet<User> Users { get; set; }
+    public DbSet<RefreshToken> RefreshTokens { get; set; }
     public DbSet<Project> Projects { get; set; }
     public DbSet<Document> Documents { get; set; }
     public DbSet<ProjectPermission> ProjectPermissions { get; set; }
@@ -53,9 +54,6 @@ public class ApplicationDbContext : DbContext
             entity.Property(e => e.Email).IsRequired().HasMaxLength(200);
             entity.Property(e => e.PasswordHash).IsRequired();
             entity.HasIndex(e => new { e.CompanyId, e.Email }).IsUnique();
-            entity.HasIndex(e => e.RefreshToken)
-                .HasDatabaseName("ix_users_refreshtoken")
-                .HasFilter("\"RefreshToken\" IS NOT NULL");
             
             // Relationships
             entity.HasMany(e => e.ProjectPermissions)
@@ -72,6 +70,17 @@ public class ApplicationDbContext : DbContext
                 .WithOne(al => al.User)
                 .HasForeignKey(al => al.UserId)
                 .OnDelete(DeleteBehavior.Restrict);
+        });
+
+        // RefreshToken configuration
+        modelBuilder.Entity<RefreshToken>(entity =>
+        {
+            entity.Property(e => e.TokenHash).IsRequired().HasMaxLength(100);
+            entity.HasIndex(e => e.TokenHash).IsUnique();
+            entity.HasOne(e => e.User)
+                .WithMany(u => u.RefreshTokens)
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
         });
 
         // Project configuration

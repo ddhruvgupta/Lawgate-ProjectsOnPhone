@@ -43,6 +43,7 @@ public class AuthController : ControllerBase
             }
 
             var result = await _authService.RegisterAsync(registerDto);
+            SetRefreshCookie(result);
             
             return Ok(ApiResponse<TokenResponseDto>.SuccessResponse(
                 result, 
@@ -78,6 +79,7 @@ public class AuthController : ControllerBase
             }
 
             var result = await _authService.LoginAsync(loginDto);
+            SetRefreshCookie(result);
             
             return Ok(ApiResponse<TokenResponseDto>.SuccessResponse(
                 result,
@@ -97,18 +99,22 @@ public class AuthController : ControllerBase
     }
 
     /// <summary>
-    /// Refresh access token using a valid refresh token
+    /// Get a new access token using the refresh token cookie
     /// </summary>
+    // Runs on every page load, so the "auth" limit of 10/min would block offices sharing one IP.
     [HttpPost("refresh")]
     [AllowAnonymous]
-    public async Task<ActionResult<ApiResponse<TokenResponseDto>>> RefreshToken([FromBody] RefreshTokenRequest request)
+    [EnableRateLimiting("global")]
+    public async Task<ActionResult<ApiResponse<TokenResponseDto>>> RefreshToken()
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(request.RefreshToken))
-                return BadRequest(ApiResponse<TokenResponseDto>.ErrorResponse("Refresh token is required"));
+            var refreshToken = Request.Cookies[RefreshCookieName];
+            if (string.IsNullOrWhiteSpace(refreshToken))
+                return Unauthorized(ApiResponse<TokenResponseDto>.ErrorResponse("Not signed in"));
 
-            var result = await _authService.RefreshTokenAsync(request.RefreshToken);
+            var result = await _authService.RefreshTokenAsync(refreshToken);
+            SetRefreshCookie(result);
             return Ok(ApiResponse<TokenResponseDto>.SuccessResponse(result, "Token refreshed successfully"));
         }
         catch (UnauthorizedAccessException ex)
@@ -122,6 +128,47 @@ public class AuthController : ControllerBase
             return StatusCode(500, ApiResponse<TokenResponseDto>.ErrorResponse("An error occurred during token refresh"));
         }
     }
+
+    /// <summary>
+    /// End this browser's session
+    /// </summary>
+    [HttpPost("logout")]
+    [AllowAnonymous]
+    [EnableRateLimiting("global")]
+    public async Task<ActionResult<ApiResponse<object>>> Logout()
+    {
+        try
+        {
+            var refreshToken = Request.Cookies[RefreshCookieName];
+            if (!string.IsNullOrWhiteSpace(refreshToken))
+                await _authService.LogoutAsync(refreshToken);
+
+            Response.Cookies.Append(RefreshCookieName, "", RefreshCookieOptions(DateTime.UnixEpoch));
+            return Ok(ApiResponse<object>.SuccessResponse(new { }, "Signed out"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error during logout");
+            return StatusCode(500, ApiResponse<object>.ErrorResponse("An error occurred during logout"));
+        }
+    }
+
+    private const string RefreshCookieName = "refresh_token";
+
+    private void SetRefreshCookie(TokenResponseDto result) =>
+        Response.Cookies.Append(RefreshCookieName, result.RefreshToken, RefreshCookieOptions(result.RefreshTokenExpiresAt));
+
+    // shortcut: SameSite=None because the frontend and API are on different sites in production, and
+    // browsers that block third-party cookies need Partitioned support. Use Strict once they share a domain.
+    private static CookieOptions RefreshCookieOptions(DateTime expires) => new()
+    {
+        HttpOnly = true,
+        Secure = true, // not Request.IsHttps: App Service ends TLS at its proxy
+        SameSite = SameSiteMode.None,
+        Extensions = { "Partitioned" },
+        Path = "/api/auth",
+        Expires = expires,
+    };
 
     /// <summary>
     /// Validate JWT token

@@ -259,13 +259,16 @@ const api = axios.create({
   headers: {
     'Content-Type': 'application/json',
   },
+  withCredentials: true, // send and store the HttpOnly refresh cookie
 });
+
+// Memory only — never put tokens in localStorage or sessionStorage
+let accessToken: string | null = null;
 
 // Request interceptor - Add auth token
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
   }
   return config;
 });
@@ -275,7 +278,7 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response?.status === 401) {
-      // Redirect to login
+      // The real code first tries POST /auth/refresh and retries the request
       window.location.href = '/login';
     }
     return Promise.reject(error);
@@ -301,13 +304,18 @@ export const authService = {
     return response.data;
   },
   
-  logout: () => {
-    localStorage.removeItem('token');
-  },
+  // Ends the session on the server and clears the cookie
+  logout: () => api.post('/auth/logout'),
 };
 ```
 
 ## Authentication Flow
+
+- The access token (15 min) lives in memory in `apiService`. The refresh token is in an `HttpOnly` cookie that scripts can't read.
+- On page load, `AuthContext` calls `/auth/refresh` to restore the session, but only if the `session` marker is in `localStorage`. The marker holds a timestamp, no token or user data.
+- Sign-in, sign-out and email verification change the marker, which tells other tabs to follow.
+
+The snippets here are simplified; see `src/services/api.ts` and `src/contexts/AuthContext.tsx`.
 
 ### Auth Context
 ```typescript
@@ -329,12 +337,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = async (email: string, password: string) => {
     const data = await authService.login(email, password);
-    localStorage.setItem('token', data.token);
     setUser(data.user);
   };
 
-  const logout = () => {
-    authService.logout();
+  const logout = async () => {
+    await authService.logout();
     setUser(null);
   };
 

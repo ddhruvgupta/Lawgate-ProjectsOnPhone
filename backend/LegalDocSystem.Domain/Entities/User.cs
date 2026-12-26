@@ -28,13 +28,10 @@ public class User : BaseEntity
     public string? ResetToken { get; set; }
     public DateTime? ResetTokenExpiry { get; set; }
 
-    // For refresh tokens
-    public string? RefreshToken { get; set; }
-    public DateTime? RefreshTokenExpiry { get; set; }
-    
     // Navigation properties
     public Company Company { get; set; } = null!;
     public ICollection<ProjectPermission> ProjectPermissions { get; set; } = new List<ProjectPermission>();
     public ICollection<Document> Documents { get; set; } = new List<Document>();
+    public ICollection<RefreshToken> RefreshTokens { get; set; } = new List<RefreshToken>();
     public ICollection<AuditLog> AuditLogs { get; set; } = new List<AuditLog>();
 }
