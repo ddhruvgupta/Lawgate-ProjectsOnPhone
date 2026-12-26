@@ -83,8 +83,8 @@ psql -U lawgate_user -h localhost lawgate_db < backup_file.sql
 Seed data is defined in: `backend/Data/DbSeeder.cs`
 
 ### Default Users (Development Only)
-- Admin: admin@lawgate.com / Admin@123
-- User: user@lawgate.com / User@123
+- Admin: admin@demolawfirm.com / Admin@123
+- User: jane.doe@demolawfirm.com / User@123
 
 ⚠️ **Security**: These are deleted in production automatically!
 

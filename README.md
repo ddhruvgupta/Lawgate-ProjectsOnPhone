@@ -5,31 +5,16 @@ Built with React, .NET Clean Architecture, PostgreSQL, and Azure.
 
 ---
 
-## 🚦 Current Status — March 2026
+## 🚦 Current Status — December 2026
 
-### ✅ Completed
-| Area | Details |
-|------|---------|
-| **Clean Architecture** | Domain / Application / Infrastructure / API layers |
-| **Authentication** | JWT login & register, BCrypt, refresh-ready |
-| **Core Domain** | Company, User, Project, Document entities + EF Core migrations |
-| **Service Layer** | CompanyService, ProjectService, UserService, DocumentService |
-| **API Controllers** | Auth, Company, Project, User, Document (tenant-scoped) |
-| **Azure Blob Storage** | AzureBlobStorageService with SAS token generation |
-| **Frontend Shell** | React + Vite + Tailwind, Login/Register/Dashboard pages, Auth context |
-| **Database** | PostgreSQL via Docker, schema migrations, recreate script |
+**Live on Azure.** Every push to `main` runs CI and deploys the backend (App Service) and frontend (Static Web Apps).
 
-### 🔨 Currently Working On (Phase 4 → 5)
-1. **Install missing frontend packages** — `react-hook-form`, `zod`, `@tanstack/react-query`, `@headlessui/react`, `@heroicons/react`, `clsx`
-2. **`DbSeeder.cs`** — seed default roles and a test `CompanyOwner` account so the app is usable without manual SQL
-3. **Global error-handling middleware** — return clean JSON errors from the API instead of stack traces
-4. **Frontend layout components** — `Navbar`, `Sidebar`, base `Layout` wrapper
-5. **End-to-end integration test** — verify full register → login → dashboard → API call flow works locally
+- **Working**: sign-up, email verification, invites, password reset, projects, document upload/view/download, team management, activity log, platform admin
+- **Before launch**: open security findings (tokens in `localStorage`, 24-hour access tokens) and post-deployment checks
+- **In progress**: move to Azure SQL and App Service F1 (PR #51, draft)
+- **Not built yet**: firm-wide document library, document versioning and tagging endpoints, billing, search
 
-### 📋 Open GitHub Issues
-- **21 open issues** across Phase 1 (MVP) and Phase 2 (advanced features)
-- View them: `gh issue list --state open`
-- Next up on the board: `#8` RBAC, `#18–20` Frontend UI pages
+Details and next steps: [Implementation Checklist](./docs/tracking/implementation-checklist.md). Open issues: `gh issue list --state open`.
 
 ---
 
@@ -79,8 +64,8 @@ cd database
 
 ### Default Dev Credentials
 After running the recreate script:
-- **Admin**: `admin@lawgate.com` / `Admin@123`
-- **User**: `user@lawgate.com` / `User@123`
+- **Company owner**: `admin@demolawfirm.com` / `Admin@123`
+- **User**: `jane.doe@demolawfirm.com` / `User@123`
 
 ---
 
@@ -92,7 +77,7 @@ After running the recreate script:
 | Database | PostgreSQL 16 |
 | Storage | Azure Blob Storage |
 | Deployment | Azure App Service + Azure Database for PostgreSQL |
-| DevOps | Docker Compose, GitHub Actions (planned) |
+| DevOps | Docker Compose, GitHub Actions (CI + deploy) |
 
 ## Documentation
 
@@ -100,14 +85,14 @@ All documentation is consolidated in [`/docs/`](./docs/) — see the [Documentat
 
 | Quick links | |
 |-------------|---|
-| [Quick Start](./docs/quick-start.md) | Get running in minutes |
-| [Quick Reference](./docs/quick-reference.md) | Common commands cheat sheet |
-| [Backend](./docs/backend.md) | API, controllers, services, migrations |
-| [Frontend](./docs/frontend.md) | Pages, components, routing |
-| [Database](./docs/database.md) | Schema, migrations, recreation |
-| [Architecture](./docs/architecture.md) | System design and decisions |
-| [Deployment](./docs/deployment.md) | Azure deployment guide |
-| [Implementation Checklist](./docs/implementation-checklist.md) | Progress tracker (Phase 6) |
+| [Quick Start](./docs/guides/quick-start.md) | Get running in minutes |
+| [Quick Reference](./docs/guides/quick-reference.md) | Common commands cheat sheet |
+| [Backend](./docs/architecture/backend.md) | API, controllers, services, migrations |
+| [Frontend](./docs/architecture/frontend.md) | Pages, components, routing |
+| [Database](./docs/architecture/database.md) | Schema, migrations, recreation |
+| [Architecture](./docs/architecture/architecture.md) | System design and decisions |
+| [Deployment](./docs/guides/deployment.md) | Azure deployment guide |
+| [Implementation Checklist](./docs/tracking/implementation-checklist.md) | Progress tracker (Phase 8) |
 
 ## Environment Variables
 - Copy `frontend/.env.local` from `.env.example` — set `VITE_API_URL`

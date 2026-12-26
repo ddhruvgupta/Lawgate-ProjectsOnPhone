@@ -147,10 +147,10 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Test container networking
 
 ### Testing Setup
-- [x] Setup backend unit tests (xUnit) — 52 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 43 tests, all passing
+- [x] Setup backend unit tests (xUnit) — 102 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 125 tests, all passing
 - [x] Create sample tests
-- [x] Setup integration tests — 57 tests, all passing (xUnit + Testcontainers)
+- [x] Setup integration tests — 78 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
 
 ## Phase 6: Advanced Features ✅ COMPLETE
@@ -160,7 +160,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Implement audit logging
 - [x] Add email verification (backend service + frontend pages + routes)
 - [x] Add password reset functionality (forgot-password + reset-password endpoints)
-- [x] Implement rate limiting (auth: 10/min, global: 100/min)
+- [x] Implement rate limiting, per client IP (auth: 10/min, global: 100/min) — was one shared counter for all callers until PR #52
 - [x] Add request/response compression
 - [x] Add caching layer (IMemoryCache on CompanyService — 5-min TTL with cache invalidation on update)
 - [x] Add API documentation (XML doc comments on all controllers; wired into Swagger)
@@ -178,7 +178,7 @@ Use this checklist to track your progress in implementing the full application.
 ### Security Hardening
 - [x] Review and fix security vulnerabilities (OWASP Top 10 review completed)
 - [x] Implement CSRF protection (JWT Bearer-only auth prevents cross-origin forgery; CSRF posture documented in SecurityHeadersMiddleware)
-- [x] Add rate limiting on API (FixedWindowLimiter on auth + global endpoints)
+- [x] Add rate limiting on API (fixed window per client IP on auth + global endpoints; `X-Forwarded-For` trusted only on App Service)
 - [x] Setup security headers (X-Content-Type-Options, X-Frame-Options, CSP, Referrer-Policy, CORP, Permissions-Policy)
 - [x] Implement input sanitization (InputSanitizationMiddleware strips HTML/script tags from all JSON request bodies)
 - [x] Add SQL injection protection (EF Core parameterized queries throughout)
@@ -198,7 +198,6 @@ Use this checklist to track your progress in implementing the full application.
 - [x] **TestController removed** — Unauthenticated seed endpoint `api/test/seed-company` deleted.
 - [x] **`UserDto` includes `IsEmailVerified`** — Returned in every token response; frontend shows a warning banner on dashboard and a resend link on login when unverified.
 - [x] **JWT secret removed from appsettings.json** — `SecretKey` is now empty in `appsettings.json`; populated via user-secrets/Key Vault; startup throws `InvalidOperationException` if missing.
-- [x] **SmtpEmailService dead code removed** — File deleted; `AcsEmailService` is the sole email implementation.
 - [x] **SmtpEmailService dead code removed** — File deleted; `AcsEmailService` (prod) and `ConsoleEmailService` (dev) are the sole implementations.
 
 ## Phase 7: Azure Deployment Preparation
@@ -216,37 +215,53 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (52), integration tests (57), frontend type-check + lint + unit tests (43) + production build
-- [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, runs EF migrations, zip-deploys to App Service, verifies `/health`
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (102), integration tests (78), frontend type-check + lint + unit tests (125) + production build
+- [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
-### Required GitHub Secrets (user action needed)
-Add these in **GitHub → Settings → Secrets and variables → Actions → New repository secret**:
+### Required GitHub Secrets ✅ In use (both deploy workflows run green)
+To recreate them, add in **GitHub → Settings → Secrets and variables → Actions → New repository secret**:
 
 | Secret | How to obtain |
 |---|---|
 | `AZURE_CREDENTIALS` | `az ad sp create-for-rbac --name lawgate-github --role contributor --scopes /subscriptions/<id>/resourceGroups/<rg> --sdk-auth` |
 | `AZURE_WEBAPP_NAME` | Output of `az webapp list --rg <rg> --query '[0].name' -o tsv` after Bicep deploy |
 | `AZURE_API_URL` | Bicep output `apiUrl` (e.g. `https://lawgate-prod-api-abc123.azurewebsites.net`) |
-| `AZURE_DATABASE_CONNECTION_STRING` | For migrations: `Host=<fqdn>;Database=lawgate_db;Username=lawgate_admin;Password=<pw>;SslMode=Require` |
-| `JWT_SECRET_KEY` | Same value used during Bicep deploy |
+| `AZURE_RESOURCE_GROUP`, `AZURE_POSTGRES_SERVER_NAME` | Only used by the manual-dispatch migration steps |
+| `AZURE_DATABASE_CONNECTION_STRING` | Only for manual-dispatch migrations: `Host=<fqdn>;Database=lawgate_db;Username=lawgate_admin;Password=<pw>;SslMode=Require` |
 | `AZURE_STATIC_WEB_APPS_API_TOKEN` | `az staticwebapp secrets list --name <swa-name> --query 'properties.apiKey' -o tsv` |
 | `VITE_API_URL` | Backend API URL + `/api` (e.g. `https://lawgate-prod-api-abc123.azurewebsites.net/api`) |
 
-### Actual Azure Deployment (user action needed)
-- [ ] Run `az login` and select the correct subscription
-- [ ] Create resource group: `az group create --name project-management --location eastus`
-- [ ] Run `.\infra\scripts\deploy.ps1 -ResourceGroup project-management -Location eastus`
-- [ ] Verify backend health: `curl https://<app-name>.azurewebsites.net/health`
-- [ ] Verify frontend loads at the Static Web App URL
-- [ ] Add GitHub Actions secrets (table above)
-- [ ] Trigger a deployment via `git push main` and confirm Actions run green
+### Actual Azure Deployment ✅ LIVE
+- [x] Azure resources provisioned in resource group `project-management` with `infra/scripts/deploy.ps1`
+- [x] Backend health: `https://lawgate-prod-api-dztku2.azurewebsites.net/health` returns `healthy` (last checked 2026-12-26)
+- [x] Frontend loads: `https://calm-field-02db0f300.7.azurestaticapps.net`
+- [x] GitHub Actions secrets added
+- [x] Push to `main` deploys both apps — first green backend deploy 2026-04-28, latest 2026-12-26 (PR #52)
 
-### Post-Deployment Verification (user action needed)
-- [ ] Register a new user and complete email verification flow end-to-end
-- [ ] Create a project and upload a document
+### Post-Deployment Verification
+- [x] Create a project and upload a document — SDET run on production, 2026-05-09 ([results](../testing/sdet-test-results-2026-05-09.md))
+- [ ] Invite a test user, click "Accept Invitation" in the email, sign in (new flow, PR #52)
+- [ ] Register a new user and complete email verification end-to-end
+- [ ] Rate limiter: 11 quick failed logins from one machine → the 11th gets 429, while another network can still sign in (PR #52)
 - [ ] Check Application Insights for any errors
 - [ ] Confirm logs appear in Log Analytics Workspace
+
+### Open Findings
+From the [2026-05-09 SDET run](../testing/sdet-test-results-2026-05-09.md), re-checked against the code on 2026-12-26:
+
+- [ ] **SEC-001 (critical)** — JWT and refresh token are stored in `localStorage`; should be `HttpOnly` cookies
+- [ ] **SEC-002 (critical)** — access token lives 24 hours (`Jwt__ExpiryMinutes` = 1440); should be 15 minutes or less
+- [ ] **SEC-003 (high)** — user object (name, email, phone) is stored in `localStorage`
+- [ ] **UI-002 (medium)** — "Add Team Member" modal can overflow small screens (fixed for "New Project")
+- [ ] **UI-003 (low)** — `AuthContext` logs login and registration errors to the console in production
+- [ ] Confirm the temporary DB firewall rule `sdet-local-temp` on `lawgate-prod-db-dztku2` was removed (command is in the SDET results)
+- [x] **UI-001** — `NotFoundPage` now renders for unknown routes, signed in or not (PR #50)
+- [x] **PDF-001** — the viewer fetches a fresh link each time it opens
+
+Found while updating this checklist:
+
+- [ ] **Upload links are written to the logs** — `DocumentService.GenerateUploadUrl` logs the full SAS URL, which lets anyone who can read the logs write to that blob until it expires (15–120 min). Log the blob name only
 
 ## Phase 8: Production Launch
 
@@ -261,25 +276,8 @@ Add these in **GitHub → Settings → Secrets and variables → Actions → New
 - [x] Review and optimize database indexes — `AddPerformanceIndexes` migration added (ix_documents_project_status, ix_auditlogs_company_entity, ix_users_refreshtoken)
 - [ ] Load test the `/api/documents/upload-url` and `/api/auth/login` endpoints before launch
 
-### Database Index Review
-The following queries will be expensive at scale without indexes. Run after first deployment:
-```sql
--- Documents: lookup by project + status (used in list queries)
-CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_documents_project_status
-  ON "Documents" ("ProjectId", "Status");
-
--- AuditLogs: company + entity type queries
-CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_auditlogs_company_entity
-  ON "AuditLogs" ("CompanyId", "EntityType");
-
--- RefreshTokens: lookup by token hash (login/refresh flow)
-CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_users_refreshtoken
-  ON "Users" ("RefreshToken") WHERE "RefreshToken" IS NOT NULL;
-```
-Add these as an EF Core migration if you decide to make them permanent.
-
 ### Launch
-- [ ] Run full deployment (Phase 7 steps above)
+- [x] Run full deployment (Phase 7 steps above)
 - [ ] Smoke-test all critical user flows in production
 - [ ] Create first production database backup
 - [ ] Monitor Application Insights for 24 hours post-launch
@@ -287,19 +285,23 @@ Add these as an EF Core migration if you decide to make them permanent.
 ## Phase 9: Maintenance & Improvement
 
 ### Regular Maintenance
-- [ ] Setup Azure Database automated backups (enable in Azure Portal → PostgreSQL → Backup)
+- [x] Azure Database automated backups — 7-day retention, set in `infra/modules/database.bicep`
+- [ ] Test restoring a backup
 - [ ] Review and update NuGet/npm dependencies monthly (`dotnet outdated`, `npm outdated`)
 - [ ] Monitor Azure costs monthly via Cost Management
-- [ ] Review security advisories — two **existing** vulnerabilities flagged at build time:
-  - `MailKit 4.15.1` — moderate severity ([GHSA-9j88-vvj5-vhgr](https://github.com/advisories/GHSA-9j88-vvj5-vhgr)) — upgrade when fixed
-  - `System.Security.Cryptography.Xml 9.0.0` — high severity ([GHSA-37gx-xxp4-5rgx](https://github.com/advisories/GHSA-37gx-xxp4-5rgx)) — upgrade when .NET 10 patch available
+- [ ] Review security advisories — flagged by NuGet as of 2026-12-26:
+  - `Microsoft.OpenApi 2.3.0` — high ([GHSA-v5pm-xwqc-g5wc](https://github.com/advisories/GHSA-v5pm-xwqc-g5wc))
+  - `System.Security.Cryptography.Pkcs 10.0.0` — high ([GHSA-846f-f764-76mx](https://github.com/advisories/GHSA-846f-f764-76mx))
+  - `System.Security.Cryptography.Xml 9.0.0` — high, build-time only ([GHSA-37gx-xxp4-5rgx](https://github.com/advisories/GHSA-37gx-xxp4-5rgx), [GHSA-w3x6-4m5h-cxqf](https://github.com/advisories/GHSA-w3x6-4m5h-cxqf))
+  - `MailKit 4.15.1` — moderate ([GHSA-9j88-vvj5-vhgr](https://github.com/advisories/GHSA-9j88-vvj5-vhgr)); no longer used since `SmtpEmailService` was deleted, so the package can probably just be removed
 - [ ] Update documentation as architecture evolves
 
 ### Continuous Improvement
 - [ ] Add missing features from open GitHub Issues (see issue list)
 - [ ] Implement document versioning (`GET /api/documents/{id}/versions`) — Issue #12
 - [ ] Implement project-level permission grant/revoke endpoints — Issue #8
-- [ ] Document upload UI on `ProjectDetailPage` (currently placeholder) — Issue #20
+- [x] Document upload, PDF viewer and download on `ProjectDetailPage` (PRs #44, #50)
+- [ ] Firm-wide document library — `/documents` is still a "coming soon" page — Issue #20
 - [ ] Implement document tagging endpoints — Issue #10
 
 ## Phase 10: Search (Future)
@@ -363,17 +365,32 @@ Add these as an EF Core migration if you decide to make them permanent.
 
 ## Progress Tracking
 
-Use this section to track your progress:
-
-**Current Phase**: Phase 7 (Azure Deployment Preparation)
-
 **Started**: 2025-01-20
 
-## Progress Tracking
+**Current Phase**: Phase 8 — Production Launch. The app is live on Azure and deploys on every push to `main`; the open findings and post-deployment checks in Phase 7 come before launch.
 
-**Current Phase**: Phase 7 — Azure Deployment (infrastructure code complete; user must run `deploy.ps1`)
+**Last Updated**: 2026-12-26
 
-**Last Updated**: 2026-04-25
+**In Progress**:
+- PR #51 (draft) — move the database to the Azure SQL free offer and the API to App Service F1. Code and infrastructure are done; the cutover has not started
+
+**Recently Completed** (December 2026 — PR #52):
+- Invited users get one email; its "Accept Invitation" button verifies the address, and the link lasts 7 days
+- `/resend-verification` works for signed-out users
+- `/verify-email` marks only the account the link belongs to, and offers "Try again" on temporary failures
+- Rate limits are counted per client IP
+
+**Recently Completed** (May 2026):
+- Document upload pipeline fixed, storage quota bar, responsive sidebar (PR #44)
+- Performance indexes migration (PR #43)
+- Retry on transient database failures; emails no longer block registration (PR #46)
+- PDF viewer; project card/list view, sorting and delete; 404 page for signed-in users (PR #50)
+- Dashboard "not verified" banner clears after verification (PR #49)
+
+**Recently Completed** (late April 2026):
+- First production deployment; startup command, Key Vault URI and SPA routing fixed (PR #41)
+- 19 frontend bugs from the first SDET report fixed (PR #42)
+- EF Core migrations flattened to a single `InitialCreate`
 
 **Recently Completed** (April 2026):
 - Cloud-provider independence: `StorageAccessPermissions` enum replaces `BlobSasPermissions` in Application layer; `Azure.Storage.Blobs` removed from `Application.csproj`; config key `AzureStorage` → `BlobStorage`
@@ -407,13 +424,10 @@ Use this section to track your progress:
 **Blockers**:
 - None currently.
 
-**Next Steps** (Phase 7):
-1. Provision Azure resources using `infra/main.bicep` (see `infra/README.md`)
-2. Store ACS connection string + sender domain in Key Vault → verify real emails send in Production
-3. Apply EF Core migrations to Azure PostgreSQL
-4. Deploy backend to Azure App Service; configure managed identity + Key Vault references
-5. Deploy frontend to Azure Static Web Apps; retrieve deployment token via `az staticwebapp secrets list`
-6. Configure GitHub Actions CI/CD workflows (Phase 8)
+**Next Steps**:
+1. Run the unticked checks under "Post-Deployment Verification"
+2. Fix SEC-001, SEC-002 and the logged upload links
+3. Decide on and schedule the PR #51 cutover
 
 ---
 

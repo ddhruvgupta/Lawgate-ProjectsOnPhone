@@ -428,11 +428,11 @@ Create `.vscode/settings.json`:
 After running `recreate-database.ps1`, these users are available:
 
 - **Admin**: 
-  - Email: admin@lawgate.com
+  - Email: admin@demolawfirm.com
   - Password: Admin@123
 
 - **User**: 
-  - Email: user@lawgate.com
+  - Email: jane.doe@demolawfirm.com
   - Password: User@123
 
 ⚠️ **Note**: These are deleted automatically in production!

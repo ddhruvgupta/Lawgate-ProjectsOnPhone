@@ -2,7 +2,7 @@
 
 ## Current Status
 
-**Production-ready** as of March 2026. All core services, controllers, authentication, email verification, Azure Blob Storage integration, multi-tenancy, audit logging, and document versioning are implemented. All 6 production-blocking gaps resolved.
+**Live in production** on Azure App Service. Open findings are tracked in the [implementation checklist](../tracking/implementation-checklist.md).
 
 | Layer | Status |
 |-------|--------|
@@ -14,12 +14,12 @@
 | Azure Blob Storage integration | ✅ Complete |
 | Multi-tenant row-level security | ✅ Complete |
 | Audit logging | ✅ Complete |
-| Document versioning | ✅ Complete |
+| Document versioning | Data model only; no endpoints yet (Issue #12) |
 | Background services | ✅ Complete |
-| Database migrations (7) | ✅ Complete |
+| Database migrations (2, flattened) | ✅ Complete |
 | Development seed data | ✅ Complete |
-| Unit tests (52 passing) | ✅ Complete |
-| Integration tests (57 passing) | ✅ Complete |
+| Unit tests (102 passing) | ✅ Complete |
+| Integration tests (78 passing) | ✅ Complete |
 | Email verification / password reset | ✅ Complete |
 | Rate limiting | ✅ Complete |
 
@@ -40,9 +40,9 @@ backend/
 │   ├── Data/                      # ApplicationDbContext, EntityConfigurations, DbSeeder
 │   ├── Services/                  # All 9 service implementations
 │   ├── BackgroundServices/        # DocumentCleanupService
-│   └── Migrations/                # EF Core migration history (5 migrations)
+│   └── Migrations/                # EF Core migration history
 ├── LegalDocSystem.API/            # Web API entry point
-│   ├── Controllers/               # 7 controllers
+│   ├── Controllers/               # 8 controllers
 │   ├── Middleware/                 # GlobalExceptionMiddleware, SecurityHeadersMiddleware, InputSanitizationMiddleware
 │   ├── Program.cs                 # DI registration, middleware pipeline
 │   └── appsettings.json           # Configuration template
@@ -111,7 +111,7 @@ dotnet test
 | GET | `/api/auth/me` | Get current authenticated user | Yes |
 | POST | `/api/auth/forgot-password` | Request password reset email | No |
 | POST | `/api/auth/reset-password` | Reset password with token | No |
-| POST | `/api/auth/verify-email` | Verify email address with token | No |
+| POST | `/api/auth/verify-email` | Verify email address with token; returns the verified `userId`. 400 means the link is bad; any other failure is temporary | No |
 | POST | `/api/auth/resend-verification` | Resend email verification link | No |
 
 ### Projects — `CompanyOwner`, `Admin`, `User`
@@ -232,13 +232,10 @@ dotnet ef migrations script \
 
 | # | Migration | Date |
 |---|-----------|------|
-| 1 | `InitialCreate` — Full schema: Companies, Users, Projects, Documents, ProjectPermissions, AuditLogs | 2026-01-12 |
-| 2 | `AddDocumentStatus` — Added DocumentStatus enum column | 2026-01-25 |
-| 3 | `AddRefreshTokenToUser` — Added RefreshToken, RefreshTokenExpiry to Users | 2026-03-25 |
-| 4 | `AddRefreshTokenIndex` — Index on RefreshToken column | 2026-03-25 |
-| 5 | `UpdateProjectStatusToLegal` — Updated ProjectStatus enum values to legal workflow | 2026-03-25 |
-| 6 | `ChangeProjectDatesToDateOnly` — Altered StartDate/EndDate from `timestamptz` to `date` | 2026-04-03 |
-| 7 | `AddEmailVerification` — Added IsEmailVerified, EmailVerificationToken, EmailVerificationTokenExpiry; PasswordResetToken, PasswordResetTokenExpiry to Users | 2026-04-08 |
+| 1 | `20260426191834_InitialCreate` — Full schema; replaces the 7 earlier migrations | 2026-04-26 |
+| 2 | `20260430123342_AddPerformanceIndexes` — Documents, AuditLogs and Users refresh token indexes | 2026-04-30 |
+
+What each earlier migration did is in [schema-changelog.md](schema-changelog.md).
 
 ---
 
@@ -286,7 +283,8 @@ JWT access tokens expire after **24 hours**. Refresh tokens are stored hashed (S
 - **Multi-tenancy**: Every EF Core query filtered by `CompanyId` — users can only see their company's data
 - **RBAC**: Role checked at controller level (`[Authorize(Roles = "...")]`)
 - **Email verification**: Login is blocked until email address is verified
-- **Rate limiting**: `FixedWindowLimiter` — auth endpoints: 10 req/min; all other endpoints: 100 req/min
+- **Rate limiting**: fixed window per client IP — auth endpoints: 10 req/min; all other endpoints: 100 req/min. On App Service the IP comes from `X-Forwarded-For`; elsewhere that header is ignored, because callers could fake it
+- **Invitations**: the invite email links to `/verify-email`; the token lasts 7 days (24 hours for sign-up and resend) and only its hash is stored
 - **Security headers**: `X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`
 - **Input sanitization**: `InputSanitizationMiddleware` strips HTML/script tags from all JSON request bodies
 - **Project-level permissions**: `ProjectPermission` entity for fine-grained access
@@ -344,4 +342,4 @@ docker-compose up backend
 
 ---
 
-*Last updated: 2026-04-04*
+*Last updated: 2026-12-26*

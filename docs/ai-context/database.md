@@ -4,7 +4,7 @@
 
 ## Project: Lawgate Enterprise Application
 
-### Last Updated: 2026-01-11
+### Last Updated: 2026-12-26
 
 ---
 
@@ -147,13 +147,10 @@ az storage blob upload-batch --account-name lawgatestorage --destination '$web' 
 - Windows/PowerShell commands are required
 
 ### Project Status
-- ✅ Project structure created
-- ✅ Documentation framework established
-- ⏳ Frontend scaffolding (in progress)
-- ⏳ Backend API setup (in progress)
-- ⏳ Database scripts (in progress)
-- ⏳ Docker configuration (in progress)
-- ⏳ Azure deployment configs (pending)
+- Live in production on Azure Database for PostgreSQL
+- 2 migrations: `InitialCreate` (flattened) and `AddPerformanceIndexes`
+- The API applies pending migrations at startup
+- A move to Azure SQL is in draft (PR #51)
 
 ---
 
