@@ -25,7 +25,7 @@ let location: { href: string }
 
 beforeEach(() => {
   calls.length = 0
-  Object.assign(apiService, { accessToken: null, userId: null, onSessionRefreshed: null })
+  Object.assign(apiService, { accessToken: null, userId: null, signInTime: '1', onSessionRefreshed: null })
   localStorage.clear()
   localStorage.setItem(SESSION_KEY, '1')
   document.body.hidden = false
@@ -140,6 +140,19 @@ describe('apiService session handling', () => {
     expect(calls).toEqual([])
     expect(localStorage.getItem(SESSION_KEY)).toBe('2')
     expect(location.href).toBe('/login')
+  })
+
+  it('does not end a session that another tab started before the logout, if this tab could not load it', async () => {
+    routes = { '/auth/refresh': () => session('a', 1) }
+    await apiService.refreshSession()
+    localStorage.setItem(SESSION_KEY, '2') // the other tab
+    routes = { '/auth/refresh': () => ({ status: 503 }) }
+    await expect(apiService.refreshSession()).rejects.toThrow()
+    calls.length = 0
+
+    await apiService.logout()
+    expect(calls).toEqual([])
+    expect(localStorage.getItem(SESSION_KEY)).toBe('2')
   })
 
   it('still logs out if an email was verified in another tab while the logout waited', async () => {

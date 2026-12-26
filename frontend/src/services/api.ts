@@ -10,6 +10,8 @@ import { config } from '../config';
  */
 export const SESSION_KEY = 'session';
 
+const storedSignInTime = () => localStorage.getItem(SESSION_KEY)?.split('.')[0];
+
 /**
  * Runs requests that set or clear the refresh cookie one at a time across tabs, so a late answer
  * can't replace the cookie of a newer session. Browsers without Web Locks run them unordered.
@@ -25,6 +27,8 @@ class ApiService {
   private refreshing: Promise<TokenResponse> | null = null;
   // Whose data this page may have cached. Only a page load may change it to someone else.
   private userId: number | null = null;
+  // Which sign-in this page uses. The stored one may already be another tab's newer sign-in.
+  private signInTime: string | undefined;
   /** Called after every refresh, as the cookie may now belong to a different or updated user. */
   onSessionRefreshed: ((session: TokenResponse) => void) | null = null;
 
@@ -90,6 +94,7 @@ class ApiService {
       throw new Error('Another user signed in');
     }
     this.userId = session.user.id;
+    this.signInTime = storedSignInTime();
     this.accessToken = session.token;
   }
 
@@ -144,11 +149,10 @@ class ApiService {
   }
 
   async logout(): Promise<void> {
-    const signInTime = () => localStorage.getItem(SESSION_KEY)?.split('.')[0];
-    const requestedFor = signInTime();
     await withAuthLock(async () => {
-      // Another tab signed in while this waited: the cookie is now that session's, so leave it alone.
-      if (signInTime() !== requestedFor) return;
+      // Another tab signed in since: the cookie is now that session's, so leave it alone.
+      const stored = storedSignInTime();
+      if (stored !== undefined && stored !== this.signInTime) return;
       await this.api.post('/auth/logout');
       localStorage.removeItem(SESSION_KEY);
     });
