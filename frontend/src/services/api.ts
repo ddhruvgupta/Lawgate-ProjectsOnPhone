@@ -9,11 +9,21 @@ import { config } from '../config';
  */
 export const SESSION_KEY = 'session';
 
+/**
+ * Runs requests that set or clear the refresh cookie one at a time across tabs, so a late answer
+ * can't replace the cookie of a newer session. Browsers without Web Locks run them unordered.
+ */
+async function withAuthLock<T>(request: () => Promise<T>): Promise<T> {
+  return 'locks' in navigator ? navigator.locks.request('auth', request) : request();
+}
+
 class ApiService {
   private api: AxiosInstance;
   // Memory only, so scripts can't read it from storage. Lost on reload; refreshSession() gets a new one.
   private accessToken: string | null = null;
   private refreshing: Promise<TokenResponse> | null = null;
+  // Whose data this page may have cached. Only a page load may change it to someone else.
+  private userId: number | null = null;
   /** Called after every refresh, as the cookie may now belong to a different or updated user. */
   onSessionRefreshed: ((session: TokenResponse) => void) | null = null;
 
@@ -42,15 +52,13 @@ class ApiService {
       async (error: AxiosError<ApiResponse<never>>) => {
         const originalRequest = error.config as typeof error.config & { _retry?: boolean };
 
-        const isAuthEndpoint = ['/auth/login', '/auth/register', '/auth/refresh'].some((path) => originalRequest?.url?.includes(path));
+        const isAuthEndpoint = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout'].some((path) => originalRequest?.url?.includes(path));
 
         if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
           originalRequest._retry = true;
           try {
             await this.refreshSession();
-          } catch (refreshError) {
-            // Only a 401 means the session is over; a network error or 5xx may pass.
-            if (isAxiosError(refreshError) && refreshError.response?.status === 401) this.endSession();
+          } catch {
             return Promise.reject(error);
           }
           return this.api(originalRequest);
@@ -62,23 +70,21 @@ class ApiService {
   }
 
   /**
-   * Leaves for the login page once the session is over. A full page load, so data cached
-   * for this user is gone before someone else signs in.
+   * Leaves for the login page if someone was signed in on this page. A full page load, so data
+   * cached for them is gone before someone else signs in. Other tabs are not affected.
    */
-  endSession() {
-    this.clearSession();
-    window.location.href = '/login';
+  leaveSession() {
+    if (this.userId !== null) this._leave('/login');
   }
 
-  /** Forgets the session in this browser. Does not end it on the server; see logout(). */
-  clearSession() {
+  private _leave(path: string) {
     this.accessToken = null;
-    localStorage.removeItem(SESSION_KEY);
+    window.location.href = path;
   }
 
   /** Gets a new access token using the refresh cookie. Concurrent callers share one request. */
   refreshSession(): Promise<TokenResponse> {
-    this.refreshing ??= this._requestSession().finally(() => {
+    this.refreshing ??= withAuthLock(() => this._requestSession()).finally(() => {
       this.refreshing = null;
     });
     return this.refreshing;
@@ -86,7 +92,12 @@ class ApiService {
 
   private async _requestSession(): Promise<TokenResponse> {
     const marker = localStorage.getItem(SESSION_KEY);
-    const { data } = await this.api.post<ApiResponse<TokenResponse>>('/auth/refresh');
+    const { data } = await this.api.post<ApiResponse<TokenResponse>>('/auth/refresh').catch((error: unknown) => {
+      // Only a 401 means the session is over; a network error or 5xx may pass. The marker stays:
+      // removing it would sign out other tabs, which may still work if the browser blocks the cookie.
+      if (isAxiosError(error) && error.response?.status === 401) this.leaveSession();
+      throw error;
+    });
     if (!data.data) throw new Error(data.message || 'Session refresh failed');
 
     const markerNow = localStorage.getItem(SESSION_KEY);
@@ -95,6 +106,12 @@ class ApiService {
     // Another tab signed in or verified an email meanwhile, so this answer may be out of date.
     if (markerNow !== marker) return this._requestSession();
 
+    if (this.userId !== null && this.userId !== data.data.user.id) {
+      this._leave('/dashboard');
+      throw new Error('Another user signed in');
+    }
+
+    this.userId = data.data.user.id;
     this.accessToken = data.data.token;
     this.onSessionRefreshed?.(data.data);
     return data.data;
@@ -103,26 +120,31 @@ class ApiService {
   // ─── Auth ──────────────────────────────────────────────────────────────────
 
   async login(credentials: LoginRequest): Promise<ApiResponse<TokenResponse>> {
-    const response = await this.api.post<ApiResponse<TokenResponse>>('/auth/login', credentials);
-    this._startSession(response.data);
-    return response.data;
+    return this._startSession('/auth/login', credentials);
   }
 
   async register(data: RegisterRequest): Promise<ApiResponse<TokenResponse>> {
-    const response = await this.api.post<ApiResponse<TokenResponse>>('/auth/register', data);
-    this._startSession(response.data);
-    return response.data;
+    return this._startSession('/auth/register', data);
   }
 
-  private _startSession(response: ApiResponse<TokenResponse>) {
-    if (!response.success || !response.data) return;
-    this.accessToken = response.data.token;
-    localStorage.setItem(SESSION_KEY, String(Date.now()));
+  private _startSession(url: string, body: LoginRequest | RegisterRequest): Promise<ApiResponse<TokenResponse>> {
+    return withAuthLock(async () => {
+      const { data } = await this.api.post<ApiResponse<TokenResponse>>(url, body);
+      if (data.success && data.data) {
+        this.userId = data.data.user.id;
+        this.accessToken = data.data.token;
+        localStorage.setItem(SESSION_KEY, String(Date.now()));
+      }
+      return data;
+    });
   }
 
   async logout(): Promise<void> {
-    await this.api.post('/auth/logout');
-    this.endSession();
+    await withAuthLock(async () => {
+      await this.api.post('/auth/logout');
+      localStorage.removeItem(SESSION_KEY);
+    });
+    this._leave('/login');
   }
 
   async getCurrentUser(): Promise<ApiResponse<User>> {

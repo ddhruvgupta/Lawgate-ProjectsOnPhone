@@ -148,7 +148,7 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Testing Setup
 - [x] Setup backend unit tests (xUnit) — 105 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 134 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 138 tests, all passing
 - [x] Create sample tests
 - [x] Setup integration tests — 88 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (88), frontend type-check + lint + unit tests (125) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (88), frontend type-check + lint + unit tests (138) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
@@ -378,6 +378,7 @@ Found while updating this checklist:
 
 **Recently Completed** (December 2026 — PRs #52–#55):
 - Refresh token moved to an `HttpOnly` cookie, one session per device, server-side sign-out, 15-minute access tokens (PR #55)
+- Cross-tab session fixes: no cached data left for the next user, one tab's failed refresh no longer signs out the others
 - Upload links no longer written to the logs (PR #54)
 - Invited users get one email; its "Accept Invitation" button verifies the address, and the link lasts 7 days
 - `/resend-verification` works for signed-out users

@@ -17,7 +17,7 @@ const adapter: AxiosAdapter = async (config) => {
 const axiosInstance = (apiService as unknown as { api: { defaults: { adapter: AxiosAdapter } } }).api
 axiosInstance.defaults.adapter = adapter
 
-const session = (token: string) => ({ status: 200, data: { success: true, data: { token, user: { id: 1 } } } })
+const session = (token: string, id = 1) => ({ status: 200, data: { success: true, data: { token, user: { id } } } })
 const authorized = (token: string, data: unknown) => (config: InternalAxiosRequestConfig) =>
   config.headers.Authorization === `Bearer ${token}` ? { status: 200, data } : { status: 401 }
 
@@ -25,10 +25,11 @@ let location: { href: string }
 
 beforeEach(() => {
   calls.length = 0
-  apiService.clearSession()
+  Object.assign(apiService, { accessToken: null, userId: null, onSessionRefreshed: null })
   localStorage.clear()
   localStorage.setItem(SESSION_KEY, '1')
   location = { href: '/projects' }
+  vi.unstubAllGlobals()
   vi.stubGlobal('location', location) // jsdom can't navigate
 })
 
@@ -90,5 +91,49 @@ describe('apiService session handling', () => {
     }
     expect((await apiService.refreshSession()).token).toBe('current')
     expect(onRefreshed).toHaveBeenCalledOnce()
+  })
+
+  it('reloads the page on a 401 if someone was signed in, without signing out other tabs', async () => {
+    routes = { '/auth/refresh': () => ({ status: 401 }) }
+    await expect(apiService.refreshSession()).rejects.toThrow()
+    expect(location.href).toBe('/projects') // nobody was signed in here, so nothing is cached
+
+    routes = { '/auth/refresh': () => session('a') }
+    await apiService.refreshSession()
+    routes = { '/auth/refresh': () => ({ status: 401 }) }
+    await expect(apiService.refreshSession()).rejects.toThrow()
+    expect(location.href).toBe('/login')
+    expect(localStorage.getItem(SESSION_KEY)).toBe('1')
+  })
+
+  it('reloads the page instead of showing another user the cached data', async () => {
+    routes = { '/auth/refresh': () => session('a', 1) }
+    await apiService.refreshSession()
+    const onRefreshed = vi.fn()
+    apiService.onSessionRefreshed = onRefreshed
+    routes = { '/auth/refresh': () => session('b', 2) }
+    await expect(apiService.refreshSession()).rejects.toThrow('Another user')
+    expect(location.href).toBe('/dashboard')
+    expect(onRefreshed).not.toHaveBeenCalled()
+  })
+
+  it('holds back requests that change the cookie while another one runs', async () => {
+    let queue: Promise<unknown> = Promise.resolve()
+    const request = (_name: string, run: () => Promise<unknown>) => (queue = queue.then(run))
+    vi.stubGlobal('navigator', { locks: { request } })
+    let answer!: (reply: Reply) => void
+    routes = {
+      '/auth/refresh': () => new Promise<Reply>((resolve) => (answer = resolve)),
+      '/auth/logout': () => ({ status: 200 }),
+    }
+    const refresh = apiService.refreshSession()
+    const logout = apiService.logout()
+    await vi.waitFor(() => expect(answer).toBeDefined())
+    expect(calls).toEqual(['/auth/refresh'])
+
+    answer(session('a'))
+    await Promise.all([refresh, logout])
+    expect(calls).toEqual(['/auth/refresh', '/auth/logout'])
+    expect(localStorage.getItem(SESSION_KEY)).toBeNull()
   })
 })

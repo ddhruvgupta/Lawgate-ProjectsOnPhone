@@ -6,8 +6,7 @@ import type { User } from '../types/auth'
 
 const apiService = vi.hoisted(() => ({
   refreshSession: vi.fn(),
-  clearSession: vi.fn(),
-  endSession: vi.fn(),
+  leaveSession: vi.fn(),
   logout: vi.fn(),
   onSessionRefreshed: null as ((session: { token: string; user: User }) => void) | null,
 }))
@@ -112,17 +111,14 @@ describe('AuthContext — restoring the session', () => {
     expect(apiService.refreshSession).not.toHaveBeenCalled()
   })
 
-  it.each([
-    [401, 1],
-    [503, 0],
-  ])('on a %i, forgets the session %i time(s)', async (status, times) => {
+  it.each([401, 503])('stops loading but keeps the marker on a %i', async (status) => {
     localStorage.setItem('session', '1')
     serverSession({ status })
     renderAuthProvider()
 
     await waitFor(() => expect(text('loading')).toBe('false'))
     expect(text('authenticated')).toBe('false')
-    expect(apiService.clearSession).toHaveBeenCalledTimes(times)
+    expect(localStorage.getItem('session')).toBe('1')
   })
 })
 
@@ -189,10 +185,19 @@ describe('AuthContext — cross-tab sync', () => {
     await waitFor(() => expect(text('authenticated')).toBe('true'))
 
     otherTabSets(null)
-    expect(text('authenticated')).toBe('false')
-    expect(text('email')).toBe('null')
     // Reloads the page, which drops the cached data of the user who left.
-    expect(apiService.endSession).toHaveBeenCalledOnce()
+    expect(apiService.leaveSession).toHaveBeenCalledOnce()
+  })
+
+  it('follows the newer sign-in when a sign-out event arrives late', async () => {
+    renderAuthProvider()
+    serverSession(verifiedUser)
+    localStorage.setItem('session', '2')
+    act(() => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'session', newValue: null }))
+    })
+    await waitFor(() => expect(text('authenticated')).toBe('true'))
+    expect(apiService.leaveSession).not.toHaveBeenCalled()
   })
 
   it('ignores storage events for unrelated keys', () => {
