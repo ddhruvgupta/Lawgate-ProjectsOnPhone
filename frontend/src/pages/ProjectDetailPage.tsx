@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import { apiService } from '../services/api';
 import { useToast } from '../contexts/ToastContext';
+import { COMPANY_QUERY_KEY } from '../hooks/useCompany';
 import { usePermissions } from '../hooks/usePermissions';
 import { ProjectStatusBadge } from '../components/ProjectStatusBadge';
 import { formatDate, formatBytes } from '../utils/formatters';
@@ -154,8 +155,16 @@ export const ProjectDetailPage: React.FC = () => {
     onError: () => showToast('Failed to delete project', 'error'),
   });
 
+  // Adding or removing a document also changes the document counts and the storage bar.
+  const refreshAfterDocumentChange = () => {
+    for (const queryKey of [['documents', projectId], ['project', projectId], ['projects'], COMPANY_QUERY_KEY]) {
+      queryClient.invalidateQueries({ queryKey });
+    }
+  };
+
   const deleteDocMutation = useMutation({
     mutationKey: ['deleteDocument', projectId],
+    networkMode: 'always', // fail right away when offline; the default waits silently with the row hidden
     mutationFn: (doc: Document) => apiService.deleteDocument(doc.id),
     onSuccess: (_data, doc) => {
       queryClient.setQueryData<Document[]>(['documents', projectId], (docs) =>
@@ -163,10 +172,7 @@ export const ProjectDetailPage: React.FC = () => {
       showToast(`"${doc.fileName}" deleted`, 'success');
     },
     onError: (_err, doc) => showToast(`Failed to delete "${doc.fileName}"`, 'error'),
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
-    },
+    onSettled: refreshAfterDocumentChange,
   });
 
   const {
@@ -257,8 +263,7 @@ export const ProjectDetailPage: React.FC = () => {
       await apiService.confirmUpload(documentId);
       setUploadProgress(100);
 
-      queryClient.invalidateQueries({ queryKey: ['documents', projectId] });
-      queryClient.invalidateQueries({ queryKey: ['projects'] });
+      refreshAfterDocumentChange();
       showToast('Document uploaded successfully', 'success');
       setUploadOpen(false);
     } catch (err) {

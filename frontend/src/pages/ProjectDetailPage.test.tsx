@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { User, AuthContextType } from '../types/auth'
 import type { Document, Project, UploadUrlResponse } from '../types'
 
@@ -36,6 +36,7 @@ vi.mock('../services/api', () => ({
 
 // ── Dynamic import (after mocks are in place) ─────────────────────────────────
 const { ProjectDetailPage } = await import('./ProjectDetailPage')
+const { COMPANY_QUERY_KEY } = await import('../hooks/useCompany')
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -122,6 +123,7 @@ describe('ProjectDetailPage', () => {
   })
 
   afterEach(() => {
+    onlineManager.setOnline(true)
     vi.unstubAllGlobals()
   })
 
@@ -523,6 +525,32 @@ describe('ProjectDetailPage', () => {
 
     await screen.findByText('uploaded.pdf')
     expect(screen.queryByText('brief.pdf')).not.toBeInTheDocument()
+  })
+
+  it('fails at once instead of waiting when offline', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    mockApiService.deleteDocument.mockRejectedValue(new Error('Network Error'))
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Delete'))
+    onlineManager.setOnline(false)
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('Failed to delete "brief.pdf"', 'error'))
+    expect(await screen.findByText('brief.pdf')).toBeInTheDocument()
+  })
+
+  it('refreshes the storage bar and project details after a delete', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    mockApiService.deleteDocument.mockResolvedValue(undefined)
+
+    const { qc } = renderPage()
+    qc.setQueryData(COMPANY_QUERY_KEY, { storageUsedBytes: 2048 })
+    await userEvent.click(await screen.findByTitle('Delete'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+
+    await waitFor(() => expect(qc.getQueryState(COMPANY_QUERY_KEY)?.isInvalidated).toBe(true))
+    await waitFor(() => expect(mockApiService.getProject).toHaveBeenCalledTimes(2))
   })
 
   it('puts the row back and shows an error when delete fails', async () => {
