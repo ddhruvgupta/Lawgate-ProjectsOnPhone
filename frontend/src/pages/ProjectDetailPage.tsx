@@ -300,6 +300,7 @@ export const ProjectDetailPage: React.FC = () => {
   const handleDownload = async (docId: number) => {
     try {
       const url = await apiService.getDownloadUrl(docId, true);
+      // The same link twice means a double-click within a second: one copy of the file is enough.
       setDownloadUrls((urls) => (urls.includes(url) ? urls : [...urls, url]));
     } catch {
       showToast('Failed to get download link', 'error');
