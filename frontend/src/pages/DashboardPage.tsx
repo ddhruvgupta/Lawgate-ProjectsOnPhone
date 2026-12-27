@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../contexts/AuthContext';
 import { useCompany } from '../hooks/useCompany';
+import { usePermissions } from '../hooks/usePermissions';
 import { apiService } from '../services/api';
 import { formatDate } from '../utils/formatters';
 import { ProjectStatusBadge } from '../components/ProjectStatusBadge';
@@ -19,6 +20,7 @@ import {
 export const DashboardPage: React.FC = () => {
   const { user } = useAuth();
   const { data: company } = useCompany();
+  const { canCreateProject, canAccessTeam } = usePermissions();
   const navigate = useNavigate();
 
   const { data: projects = [], isLoading: projectsLoading } = useQuery({
@@ -159,20 +161,24 @@ export const DashboardPage: React.FC = () => {
           <div className="bg-white dark:bg-gray-800 rounded-xl border border-gray-200 dark:border-gray-700 p-6">
             <h2 className="font-semibold text-gray-900 dark:text-white mb-4">Quick Actions</h2>
             <div className="space-y-3">
-              <QuickAction
-                label="New Project"
-                description="Start a new matter or case"
-                icon={<PlusIcon className="w-5 h-5 text-blue-600 dark:text-blue-400" />}
-                bg="bg-blue-50 dark:bg-blue-900/30"
-                onClick={() => navigate('/projects?new=1')}
-              />
-              <QuickAction
-                label="Manage Team"
-                description="Invite or manage firm members"
-                icon={<UsersIcon className="w-5 h-5 text-purple-600 dark:text-purple-400" />}
-                bg="bg-purple-50 dark:bg-purple-900/30"
-                onClick={() => navigate('/team')}
-              />
+              {canCreateProject && (
+                <QuickAction
+                  label="New Project"
+                  description="Start a new matter or case"
+                  icon={<PlusIcon className="w-5 h-5 text-blue-600 dark:text-blue-400" />}
+                  bg="bg-blue-50 dark:bg-blue-900/30"
+                  onClick={() => navigate('/projects?new=1')}
+                />
+              )}
+              {canAccessTeam && (
+                <QuickAction
+                  label="Manage Team"
+                  description="Invite or manage firm members"
+                  icon={<UsersIcon className="w-5 h-5 text-purple-600 dark:text-purple-400" />}
+                  bg="bg-purple-50 dark:bg-purple-900/30"
+                  onClick={() => navigate('/team')}
+                />
+              )}
             </div>
           </div>
 

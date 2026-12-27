@@ -23,6 +23,7 @@ public class DocumentController : ControllerBase
 
     /// <summary>Generates a pre-signed SAS URL for direct client upload to Azure Blob Storage.</summary>
     [HttpPost("upload-url")]
+    [Authorize(Roles = "CompanyOwner,Admin,User")]
     public async Task<ActionResult<UploadUrlResponse>> GenerateUploadUrl(UploadDocumentDto dto)
     {
         var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
@@ -32,6 +33,7 @@ public class DocumentController : ControllerBase
 
     /// <summary>Confirms that a previously generated upload has completed successfully.</summary>
     [HttpPost("{id}/confirm")]
+    [Authorize(Roles = "CompanyOwner,Admin,User")]
     public async Task<ActionResult<DocumentDto>> ConfirmUpload(int id)
     {
         var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");

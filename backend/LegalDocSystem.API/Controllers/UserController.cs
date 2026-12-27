@@ -1,6 +1,7 @@
 using LegalDocSystem.Application.DTOs.Auth;
 using LegalDocSystem.Application.DTOs.Users;
 using LegalDocSystem.Application.Interfaces;
+using LegalDocSystem.Domain.Enums;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using System.Security.Claims;
@@ -60,6 +61,12 @@ public class UserController : ControllerBase
         var actorId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
         var actorEmail = User.FindFirst(ClaimTypes.Email)?.Value ?? "unknown";
 
+        // An allow list, so platform roles and any added later stay out of reach of customers.
+        var canAssignRole = dto.Role is UserRole.Admin or UserRole.User or UserRole.Viewer
+            || (dto.Role == UserRole.CompanyOwner && User.IsInRole(nameof(UserRole.CompanyOwner)));
+        if (!canAssignRole)
+            throw new UnauthorizedAccessException("You can't assign this role");
+
         var user = await _userService.CreateUserAsync(companyId, dto, actorEmail);
 
         await _auditService.LogAsync(
@@ -85,6 +92,9 @@ public class UserController : ControllerBase
         var user = await _userService.GetUserAsync(id);
         if (user.CompanyId != companyId)
             return Forbid();
+
+        if (user.IsActive && (id == actorId || user.Role == nameof(UserRole.CompanyOwner)))
+            throw new UnauthorizedAccessException("You can't deactivate yourself or an owner");
 
         var updatedUser = await _userService.ToggleUserStatusAsync(id);
 
