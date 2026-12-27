@@ -6,7 +6,7 @@
 |-------|-----------|----------|-------|
 | Backend unit tests | xUnit + EF Core InMemory | `backend/LegalDocSystem.UnitTests/` | 105 |
 | Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 88 |
-| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 134 |
+| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 145 |
 
 ---
 
@@ -106,7 +106,7 @@ npm run test:coverage # with V8 coverage report
 | `src/components/GuestRoute.test.tsx` | Signed-in users are redirected; guests see the page |
 | `src/components/StorageBar.test.tsx` | Tier badge, progress bar, upgrade warning, trial countdown |
 | `src/contexts/AuthContext.test.tsx` | Session restore; logout; cross-tab sync; only the verified account is marked verified |
-| `src/services/api.test.ts` | Tokens stay out of `localStorage`; one refresh for parallel 401s; stale refreshes are ignored; logout reloads the page |
+| `src/services/api.test.ts` | Tokens stay out of `localStorage`; one refresh for parallel 401s; stale refreshes are ignored; logout, an ended session and a user switch reload the page; one auth request at a time across tabs |
 | `src/pages/LoginPage.test.tsx` | Failed login errors; password show/hide |
 | `src/pages/ProjectDetailPage.test.tsx` | Project detail page |
 | `src/pages/VerifyEmailPage.test.tsx` | Success, unusable link, temporary failure with retry |

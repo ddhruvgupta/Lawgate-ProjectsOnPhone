@@ -8,7 +8,7 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace LegalDocSystem.API.Controllers;
 
 [ApiController]
-[Route("api/[controller]")]
+[Route("api/auth")] // lowercase, as the refresh cookie's path is case-sensitive
 [EnableRateLimiting("auth")]
 public class AuthController : ControllerBase
 {
