@@ -377,6 +377,49 @@ public class DocumentServiceTests : IDisposable
         results.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task GetDocumentAsync_WhenUserNotFound_ThrowsKeyNotFoundException()
+    {
+        var doc = SeedPendingDocument();
+        var act = async () => await _sut.GetDocumentAsync(doc.Id, 99999);
+        await act.Should().ThrowAsync<KeyNotFoundException>().WithMessage("*User not found*");
+    }
+
+    [Fact]
+    public async Task GetProjectDocumentsAsync_WhenUserNotFound_ThrowsKeyNotFoundException()
+    {
+        var act = async () => await _sut.GetProjectDocumentsAsync(_projectId, 99999);
+        await act.Should().ThrowAsync<KeyNotFoundException>().WithMessage("*User not found*");
+    }
+
+    [Fact]
+    public async Task ReadingDocuments_FromAnotherCompany_IsRefused()
+    {
+        var doc = SeedPendingDocument();
+        doc.Status = DocumentStatus.Active;
+        var otherCompany = new Company
+        {
+            Name = "Other Firm", Email = "other4@test.com", Phone = "", Address = "", City = "",
+            State = "", Country = "", PostalCode = "", SubscriptionTier = SubscriptionTier.Trial,
+            SubscriptionStartDate = DateTime.UtcNow, IsActive = true,
+            StorageUsedBytes = 0, StorageQuotaBytes = 1024 * 1024, CreatedBy = "seed"
+        };
+        var outsider = new User
+        {
+            Company = otherCompany, FirstName = "Out", LastName = "Sider",
+            Email = "out4@other.com", PasswordHash = "hash", Phone = "",
+            Role = UserRole.CompanyOwner, IsActive = true, IsEmailVerified = true, CreatedBy = "seed"
+        };
+        _context.Users.Add(outsider);
+        await _context.SaveChangesAsync();
+
+        (await _sut.GetProjectDocumentsAsync(_projectId, outsider.Id)).Should().BeEmpty();
+        var act = async () => await _sut.GetDocumentAsync(doc.Id, outsider.Id);
+        await act.Should().ThrowAsync<UnauthorizedAccessException>().WithMessage("*not allowed*");
+
+        (await _sut.GetDocumentAsync(doc.Id, _ownerId)).Id.Should().Be(doc.Id);
+    }
+
     // ═══════════════════════════════════════════════════════════════════════
     // DeleteDocumentAsync
     // ═══════════════════════════════════════════════════════════════════════
