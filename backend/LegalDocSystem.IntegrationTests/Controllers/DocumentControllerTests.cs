@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
 using LegalDocSystem.Application.Interfaces;
+using LegalDocSystem.Domain.Entities;
 using LegalDocSystem.Domain.Enums;
 using LegalDocSystem.Infrastructure.Data;
 using LegalDocSystem.IntegrationTests.Infrastructure;
@@ -316,6 +317,59 @@ public class DocumentControllerTests : IAsyncLifetime
         using var listDoc = JsonDocument.Parse(body);
         var docs = listDoc.RootElement.EnumerateArray().ToList();
         docs.Should().Contain(d => d.GetProperty("id").GetInt32() == documentId);
+    }
+
+    /// <summary>Uploads a document as the test firm, then signs in as the owner of another firm.</summary>
+    private async Task<(int ProjectId, int DocumentId)> UploadThenSwitchToAnotherFirmAsync()
+    {
+        var projectId = await GetProjectIdAsync();
+        var uploadResp = await _client.PostAsJsonAsync("/api/documents/upload-url", UploadUrlPayload(projectId, size: 256));
+        using var uploadDoc = JsonDocument.Parse(await uploadResp.Content.ReadAsStringAsync());
+        var documentId = uploadDoc.RootElement.GetProperty("documentId").GetInt32();
+        _fakeBlob.SeedBlob(uploadDoc.RootElement.GetProperty("blobName").GetString()!, 256);
+        (await _client.PostAsync($"/api/documents/{documentId}/confirm", null)).EnsureSuccessStatusCode();
+
+        var email = $"owner-{Guid.NewGuid():N}@otherfirm.com";
+        using (var scope = _factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            db.Users.Add(new User
+            {
+                Company = new Company
+                {
+                    Name = "Other Law Firm", Email = email, SubscriptionTier = SubscriptionTier.Trial,
+                    SubscriptionStartDate = DateTime.UtcNow, IsActive = true, CreatedBy = "TestSetup"
+                },
+                FirstName = "Other", LastName = "Owner", Email = email,
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("Test@1234"),
+                Role = UserRole.CompanyOwner, IsActive = true, IsEmailVerified = true, CreatedBy = "TestSetup"
+            });
+            await db.SaveChangesAsync();
+        }
+        var token = await _factory.GetAuthTokenAsync(_client, email, "Test@1234");
+        _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return (projectId, documentId);
+    }
+
+    [Fact]
+    public async Task GetDocument_FromAnotherCompany_Returns403()
+    {
+        var (_, documentId) = await UploadThenSwitchToAnotherFirmAsync();
+
+        var response = await _client.GetAsync($"/api/documents/{documentId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task GetProjectDocuments_FromAnotherCompany_ReturnsEmptyList()
+    {
+        var (projectId, _) = await UploadThenSwitchToAnotherFirmAsync();
+
+        var response = await _client.GetAsync($"/api/documents/project/{projectId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Be("[]");
     }
 
     // ── DELETE /api/documents/{id} ────────────────────────────────────────
