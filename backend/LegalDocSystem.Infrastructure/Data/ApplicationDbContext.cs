@@ -118,6 +118,8 @@ public class ApplicationDbContext : DbContext
         // Document configuration
         modelBuilder.Entity<Document>(entity =>
         {
+            // Deleted rows only wait for DocumentCleanupService to remove their file.
+            entity.HasQueryFilter(e => !e.IsDeleted);
             entity.HasKey(e => e.Id);
             entity.Property(e => e.FileName).IsRequired().HasMaxLength(500);
             entity.Property(e => e.FileExtension).IsRequired().HasMaxLength(50);

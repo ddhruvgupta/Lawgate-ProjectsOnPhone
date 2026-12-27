@@ -14,6 +14,7 @@ using Xunit;
 
 namespace LegalDocSystem.UnitTests.Services;
 
+/// <summary>Confirms and deletes that change data need a real database: see DocumentControllerTests.</summary>
 public class DocumentServiceTests : IDisposable
 {
     private readonly ApplicationDbContext _context;
@@ -169,6 +170,14 @@ public class DocumentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GenerateUploadUrlAsync_LinkCannotOverwriteTheFile()
+    {
+        await _sut.GenerateUploadUrlAsync(_ownerId, ValidUploadDto());
+
+        _blob.Received(1).GetSasUri(Arg.Any<string>(), Arg.Any<string>(), StorageAccessPermissions.Create, Arg.Any<int>());
+    }
+
+    [Fact]
     public async Task GenerateUploadUrlAsync_DoesNotLogSasUrl()
     {
         // Anyone who can read the logs could use the URL to write to the blob.
@@ -252,26 +261,6 @@ public class DocumentServiceTests : IDisposable
     // ═══════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task ConfirmUploadAsync_WhenBlobExists_SetsStatusActiveAndUpdatesQuota()
-    {
-        const long actualSize = 900L;
-        var doc = SeedPendingDocument(sizeBytes: 1024);
-        _blob.GetBlobSizeAsync(doc.BlobStoragePath, doc.BlobContainerName).Returns(actualSize);
-
-        var result = await _sut.ConfirmUploadAsync(doc.Id, _ownerId);
-
-        result.Should().NotBeNull();
-        result.FileName.Should().Be("contract.pdf");
-
-        var updated = await _context.Documents.FindAsync(doc.Id);
-        updated!.Status.Should().Be(DocumentStatus.Active);
-        updated.FileSizeBytes.Should().Be(actualSize);
-
-        var company = await _context.Companies.FindAsync(_companyId);
-        company!.StorageUsedBytes.Should().Be(actualSize);
-    }
-
-    [Fact]
     public async Task ConfirmUploadAsync_WhenBlobSizeIsZero_ThrowsInvalidOperation()
     {
         var doc = SeedPendingDocument();
@@ -279,23 +268,6 @@ public class DocumentServiceTests : IDisposable
 
         var act = async () => await _sut.ConfirmUploadAsync(doc.Id, _ownerId);
         await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*not found in storage*");
-    }
-
-    [Fact]
-    public async Task ConfirmUploadAsync_WhenUploadedSizeExceedsDeclaration_DeletesBlobAndThrows()
-    {
-        const long declaredSize = 500L;
-        const long actualSize = 5000L; // larger than declared
-        var doc = SeedPendingDocument(sizeBytes: declaredSize);
-        _blob.GetBlobSizeAsync(doc.BlobStoragePath, doc.BlobContainerName).Returns(actualSize);
-
-        var act = async () => await _sut.ConfirmUploadAsync(doc.Id, _ownerId);
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*exceeds the requested size*");
-
-        await _blob.Received(1).DeleteAsync(doc.BlobStoragePath, doc.BlobContainerName);
-
-        var updated = await _context.Documents.FindAsync(doc.Id);
-        updated!.Status.Should().Be(DocumentStatus.Failed);
     }
 
     [Fact]
@@ -323,20 +295,6 @@ public class DocumentServiceTests : IDisposable
 
         var act = async () => await _sut.ConfirmUploadAsync(doc.Id, otherUser.Id);
         await act.Should().ThrowAsync<UnauthorizedAccessException>();
-    }
-
-    [Fact]
-    public async Task ConfirmUploadAsync_SetsBlobConfirmedTag()
-    {
-        var doc = SeedPendingDocument(sizeBytes: 1024);
-        _blob.GetBlobSizeAsync(doc.BlobStoragePath, doc.BlobContainerName).Returns(1024L);
-
-        await _sut.ConfirmUploadAsync(doc.Id, _ownerId);
-
-        await _blob.Received(1).SetBlobTagsAsync(
-            doc.BlobStoragePath,
-            doc.BlobContainerName,
-            Arg.Is<IDictionary<string, string>>(d => d.ContainsKey("Status") && d["Status"] == "Confirmed"));
     }
 
     // ═══════════════════════════════════════════════════════════════════════
@@ -467,27 +425,6 @@ public class DocumentServiceTests : IDisposable
     // ═══════════════════════════════════════════════════════════════════════
 
     [Fact]
-    public async Task DeleteDocumentAsync_Owner_DeletesBlobAndRemovesDocument()
-    {
-        var doc = SeedPendingDocument(sizeBytes: 500);
-        doc.Status = DocumentStatus.Active;
-
-        var company = await _context.Companies.FindAsync(_companyId);
-        company!.StorageUsedBytes = 500;
-        await _context.SaveChangesAsync();
-
-        await _sut.DeleteDocumentAsync(doc.Id, _ownerId);
-
-        await _blob.Received(1).DeleteAsync(doc.BlobStoragePath, doc.BlobContainerName);
-
-        var removed = await _context.Documents.FindAsync(doc.Id);
-        removed.Should().BeNull();
-
-        var updatedCompany = await _context.Companies.FindAsync(_companyId);
-        updatedCompany!.StorageUsedBytes.Should().Be(0);
-    }
-
-    [Fact]
     public async Task DeleteDocumentAsync_RegularUserNotUploader_ThrowsUnauthorized()
     {
         var regularUser = new User
@@ -540,19 +477,5 @@ public class DocumentServiceTests : IDisposable
 
         var act = async () => await _sut.DeleteDocumentAsync(doc.Id, outsider.Id);
         await act.Should().ThrowAsync<UnauthorizedAccessException>().WithMessage("*not allowed*");
-    }
-
-    [Fact]
-    public async Task DeleteDocumentAsync_StorageUsedBytes_NeverGoesNegative()
-    {
-        var doc = SeedPendingDocument(sizeBytes: 9999);
-        doc.Status = DocumentStatus.Active;
-        // StorageUsedBytes is already 0 (below fileSizeBytes)
-        await _context.SaveChangesAsync();
-
-        await _sut.DeleteDocumentAsync(doc.Id, _ownerId);
-
-        var company = await _context.Companies.FindAsync(_companyId);
-        company!.StorageUsedBytes.Should().Be(0);
     }
 }

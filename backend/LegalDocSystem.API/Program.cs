@@ -167,7 +167,6 @@ if (!app.Environment.IsDevelopment())
         // Acquire a PostgreSQL session-level advisory lock before running migrations.
         // This serialises concurrent startup migrations during scale-out events —
         // only one instance migrates at a time; others block until it completes.
-        // The lock is automatically released when this connection closes (scope disposal).
         const long MigrationLockId = 0x4C617767617465L; // "Lawgate" in ASCII as int64
         db.Database.OpenConnection();
         using (var lockCmd = db.Database.GetDbConnection().CreateCommand())
@@ -183,6 +182,11 @@ if (!app.Environment.IsDevelopment())
     {
         logger.LogError(ex, "Failed to apply database migrations on startup");
         throw;
+    }
+    finally
+    {
+        // Really close the connection when the scope ends: a pooled one would keep holding the lock.
+        Npgsql.NpgsqlConnection.ClearPool((Npgsql.NpgsqlConnection)db.Database.GetDbConnection());
     }
 }
 
