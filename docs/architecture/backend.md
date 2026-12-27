@@ -287,7 +287,7 @@ The refresh token travels only in the `refresh_token` cookie: `HttpOnly; Secure;
 - **Passwords**: BCrypt with cost factor 11
 - **Tokens**: JWT (HS256), 15-minute access token + refresh token in an `HttpOnly` cookie (SHA-256 hashed, rotated on use)
 - **Multi-tenancy**: Every EF Core query filtered by `CompanyId` — users can only see their company's data
-- **RBAC**: Role checked at controller level (`[Authorize(Roles = "...")]`)
+- **RBAC**: Role checked at controller level (`[Authorize(Roles = "...")]`). Viewers can only read. Only owners can add owners, nobody can assign platform roles, and owners can't be deactivated
 - **Email verification**: Login is blocked until email address is verified
 - **Rate limiting**: fixed window — auth endpoints: 10 req/min per client IP; all other endpoints, `/auth/refresh` and `/auth/logout`: 100 req/min per signed-in user, or per IP when signed out. On App Service the IP comes from `X-Forwarded-For`; elsewhere that header is ignored, because callers could fake it
 - **Invitations**: the invite email links to `/verify-email`; the token lasts 7 days (24 hours for sign-up and resend) and only its hash is stored

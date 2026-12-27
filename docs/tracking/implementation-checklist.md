@@ -148,9 +148,9 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Testing Setup
 - [x] Setup backend unit tests (xUnit) — 105 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 145 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 159 tests, all passing
 - [x] Create sample tests
-- [x] Setup integration tests — 88 tests, all passing (xUnit + Testcontainers)
+- [x] Setup integration tests — 114 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
 
 ## Phase 6: Advanced Features ✅ COMPLETE
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (105), integration tests (88), frontend type-check + lint + unit tests (145) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (106), integration tests (114), frontend type-check + lint + unit tests (145) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
@@ -264,6 +264,39 @@ From the [2026-05-09 SDET run](../testing/sdet-test-results-2026-05-09.md), re-c
 Found while updating this checklist:
 
 - [x] **Upload links were written to the logs** — `DocumentService` now logs only the container, blob name and expiry (PR #54)
+
+### Code Audit — 2026-12-26
+Whole-repo audit of `39de595`. "Proven" means reproduced against a test database.
+
+Must fix:
+
+- [x] **AUD-01** — firm owners and admins can create `PlatformSuperAdmin` users, who can list every company (proven)
+- [ ] **AUD-02** — `InputSanitizationMiddleware` deletes text between `<` and `>`, so "is <$5000 if late by >30 days" is saved as "is 30 days" (proven)
+- [ ] **AUD-03** — project start and end dates show one day early in US time zones (`formatDate`)
+- [ ] **AUD-04** — a registration that fails after saving the company blocks that company email for good (proven)
+- [ ] **AUD-05** — emails are case-sensitive: `Owner@Test.com` can't sign in as `owner@test.com`, and both can exist (proven)
+- [x] **AUD-06** — Viewers can create and edit projects and upload documents through the API (proven for creating projects)
+- [x] **AUD-07** — an admin can deactivate the firm's owner through the API (proven)
+- [ ] **AUD-08** — uploads started together can exceed the storage quota (proven: 180%)
+
+Should fix:
+
+- [ ] **AUD-09** — packages with known vulnerabilities (npm and NuGet); remove the unused `MailKit`
+- [ ] **AUD-10** — deploys don't wait for CI, and `main` has no branch protection
+- [ ] **AUD-11** — the delete-project dialog says documents are deleted too, but the API refuses; unfinished uploads also block it and are counted (proven)
+- [ ] **AUD-12** — file types are only checked in the browser; the API accepts `.html` (proven)
+- [ ] **AUD-13** — the 14-day trial end date is shown but never enforced; decide what should happen
+- [x] **AUD-14** — the Projects page shows Delete and New Project to people the API refuses
+- [ ] **AUD-15** — unused code and scripts: `/auth/validate`, `useApi.ts`, `App.css`, welcome email, blob `UploadAsync`/`DownloadAsync`, `msw`, old PowerShell scripts
+
+Nice to have:
+
+- [ ] **AUD-16** — the admin company page loads every document row just to count them
+- [ ] **AUD-17** — `GET /api/audit?page=0` returns 500 (proven)
+
+Operations:
+
+- [ ] Check the live `Users` table for platform roles (5 or 6) that aren't Lawgate staff, because AUD-01 was live
 
 ## Phase 8: Production Launch
 
@@ -333,6 +366,17 @@ Found while updating this checklist:
 - Azure AI Search's enrichment pipeline handles content extraction from PDF/Word/etc blobs automatically
 - One indexer for all containers; `companyId` stored as a filterable field on every indexed document
 
+
+### Roles, Permissions and Groups (IAM) — proposed, not started
+Extends project-level RBAC (Issue #8). Today each user has one fixed role.
+
+- [ ] Decide whether access is firm-wide only or also per project
+- [ ] Step 1: a fixed list of permissions in code (such as `projects.create`), checked by the API instead of role names
+- [ ] Step 2: custom roles per firm, several roles per user, and an admin page to manage them
+- [ ] Step 3: groups that hold users and roles
+- [ ] Step 4: per-project access, using the existing but unused `ProjectPermissions` table
+
+Rules: nobody can grant a permission they don't have; a firm always keeps one active owner; Lawgate platform roles stay outside the firm's page.
 
 ### Technical Debt
 - [x] Fix `IBlobStorageService` interface — `GetSasUri` parameter now uses `StorageAccessPermissions` enum (defined in `LegalDocSystem.Domain.Enums`). Removed `Azure.Storage.Sas.BlobSasPermissions` from Application layer entirely. `AzureBlobStorageService` maps the enum to Azure's type internally. `Azure.Storage.Blobs` NuGet package removed from `LegalDocSystem.Application.csproj`. Config key renamed from `AzureStorage` → `BlobStorage` in both `appsettings.json` files. See `docs/architecture/storage-provider-decision.md` for context.

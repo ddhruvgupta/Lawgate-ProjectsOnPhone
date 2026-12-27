@@ -3,7 +3,10 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using LegalDocSystem.Infrastructure.Data;
 using LegalDocSystem.IntegrationTests.Infrastructure;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace LegalDocSystem.IntegrationTests.Controllers;
@@ -121,5 +124,76 @@ public class UserControllerTests : IAsyncLifetime
 
         // Assert
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("CompanyOwner", "PlatformAdmin", HttpStatusCode.Forbidden)]
+    [InlineData("CompanyOwner", "PlatformSuperAdmin", HttpStatusCode.Forbidden)]
+    [InlineData("CompanyOwner", "99", HttpStatusCode.Forbidden)]
+    [InlineData("CompanyOwner", "CompanyOwner", HttpStatusCode.Created)]
+    [InlineData("Admin", "PlatformSuperAdmin", HttpStatusCode.Forbidden)]
+    [InlineData("Admin", "CompanyOwner", HttpStatusCode.Forbidden)]
+    [InlineData("Admin", "Viewer", HttpStatusCode.Created)]
+    public async Task CreateUser_OnlyAssignsRolesTheCallerMayGive(string callerRole, string newRole, HttpStatusCode expected)
+    {
+        var (caller, _) = await SignInAsNewUserAsync(callerRole);
+
+        var response = await caller.PostAsJsonAsync("/api/users", NewUser(newRole));
+
+        response.StatusCode.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task ToggleUserStatus_RefusesToDeactivateAnOwnerOrYourself()
+    {
+        var (_, ownerId) = await SignInAsNewUserAsync("CompanyOwner");
+        var (admin, adminId) = await SignInAsNewUserAsync("Admin");
+
+        foreach (var id in new[] { ownerId, adminId })
+        {
+            var response = await admin.PostAsync($"/api/users/{id}/toggle-status", null);
+            response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        }
+    }
+
+    [Fact]
+    public async Task Viewer_CanReadButNotChangeProjectsOrDocuments()
+    {
+        var (viewer, _) = await SignInAsNewUserAsync("Viewer");
+        var project = new { name = "By a viewer" };
+
+        (await viewer.GetAsync("/api/projects")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await viewer.PostAsJsonAsync("/api/projects", project)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await viewer.PutAsJsonAsync("/api/projects/1", project)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await viewer.PostAsJsonAsync("/api/documents/upload-url", new { projectId = 1, fileName = "a.pdf", fileSizeBytes = 1 }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await viewer.PostAsync("/api/documents/1/confirm", null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    private static object NewUser(string role, string? email = null) => new
+    {
+        firstName = "Role",
+        lastName = "Test",
+        email = email ?? $"role_{Guid.NewGuid()}@test.com",
+        password = "Member@1234",
+        role
+    };
+
+    /// <summary>The owner adds a user with this role, who then signs in.</summary>
+    private async Task<(HttpClient Client, int Id)> SignInAsNewUserAsync(string role)
+    {
+        var email = $"role_{Guid.NewGuid()}@test.com";
+        (await _client.PostAsJsonAsync("/api/users", NewUser(role, email))).StatusCode.Should().Be(HttpStatusCode.Created);
+
+        using var scope = _factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var user = await db.Users.SingleAsync(u => u.Email == email);
+        user.IsEmailVerified = true;
+        await db.SaveChangesAsync();
+
+        var client = _factory.CreateClient();
+        var token = await _factory.GetAuthTokenAsync(client, email, "Member@1234");
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return (client, user.Id);
     }
 }

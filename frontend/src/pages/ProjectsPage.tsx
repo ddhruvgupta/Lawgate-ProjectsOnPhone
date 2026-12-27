@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { Dialog, DialogPanel, DialogTitle } from '@headlessui/react';
 import { apiService } from '../services/api';
 import { useToast } from '../contexts/ToastContext';
+import { usePermissions } from '../hooks/usePermissions';
 import { ProjectStatusBadge } from '../components/ProjectStatusBadge';
 import { formatDate } from '../utils/formatters';
 import type { CreateProjectRequest } from '../types';
@@ -62,6 +63,7 @@ export const ProjectsPage: React.FC = () => {
   });
   const [deleteTarget, setDeleteTarget] = useState<{ id: number; name: string } | null>(null);
   const { showToast } = useToast();
+  const { canCreateProject, canDeleteProject } = usePermissions();
   const queryClient = useQueryClient();
   const clearedRef = useRef(false);
 
@@ -163,13 +165,15 @@ export const ProjectsPage: React.FC = () => {
               : `${projects.length} project${projects.length !== 1 ? 's' : ''} in your firm`}
           </p>
         </div>
-        <button
-          onClick={() => setModalOpen(true)}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
-        >
-          <PlusIcon className="w-4 h-4" />
-          New Project
-        </button>
+        {canCreateProject && (
+          <button
+            onClick={() => setModalOpen(true)}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 transition-colors"
+          >
+            <PlusIcon className="w-4 h-4" />
+            New Project
+          </button>
+        )}
       </div>
 
       {/* Search */}
@@ -250,9 +254,9 @@ export const ProjectsPage: React.FC = () => {
             {search ? 'No projects match your search' : 'No projects yet'}
           </h3>
           <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
-            {search ? 'Try a different search term.' : 'Create your first project to get started.'}
+            {search ? 'Try a different search term.' : canCreateProject ? 'Create your first project to get started.' : 'Projects your firm creates will show here.'}
           </p>
-          {!search && (
+          {!search && canCreateProject && (
             <button
               onClick={() => setModalOpen(true)}
               className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700"
@@ -311,14 +315,16 @@ export const ProjectsPage: React.FC = () => {
                   </div>
                 </div>
               </Link>
-              <button
-                onClick={(e) => { e.preventDefault(); setDeleteTarget({ id: project.id, name: project.name }); }}
-                aria-label={`Delete ${project.name}`}
-                title="Delete project"
-                className="absolute top-3 right-3 p-1.5 rounded-md text-gray-400 opacity-0 group-hover:opacity-100 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
-              >
-                <TrashIcon className="w-4 h-4" />
-              </button>
+              {canDeleteProject && (
+                <button
+                  onClick={(e) => { e.preventDefault(); setDeleteTarget({ id: project.id, name: project.name }); }}
+                  aria-label={`Delete ${project.name}`}
+                  title="Delete project"
+                  className="absolute top-3 right-3 p-1.5 rounded-md text-gray-400 opacity-0 group-hover:opacity-100 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
+                >
+                  <TrashIcon className="w-4 h-4" />
+                </button>
+              )}
             </div>
           ))}
         </div>
@@ -354,14 +360,16 @@ export const ProjectsPage: React.FC = () => {
                   <td className="px-4 py-3 text-gray-500 dark:text-gray-400 hidden lg:table-cell">{project.documentCount}</td>
                   <td className="px-4 py-3 text-gray-500 dark:text-gray-400 hidden xl:table-cell">{formatDate(project.createdAt)}</td>
                   <td className="px-4 py-3">
-                    <button
-                      onClick={() => setDeleteTarget({ id: project.id, name: project.name })}
-                      aria-label={`Delete ${project.name}`}
-                      title="Delete project"
-                      className="p-1.5 rounded-md text-gray-400 opacity-0 group-hover:opacity-100 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
-                    >
-                      <TrashIcon className="w-4 h-4" />
-                    </button>
+                    {canDeleteProject && (
+                      <button
+                        onClick={() => setDeleteTarget({ id: project.id, name: project.name })}
+                        aria-label={`Delete ${project.name}`}
+                        title="Delete project"
+                        className="p-1.5 rounded-md text-gray-400 opacity-0 group-hover:opacity-100 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
+                      >
+                        <TrashIcon className="w-4 h-4" />
+                      </button>
+                    )}
                   </td>
                 </tr>
               ))}
@@ -401,7 +409,7 @@ export const ProjectsPage: React.FC = () => {
         </div>
       </Dialog>
       {/* Create Project Modal */}
-      <Dialog open={modalOpen} onClose={() => { setModalOpen(false); reset(); }} className="relative z-50">
+      <Dialog open={modalOpen && canCreateProject} onClose={() => { setModalOpen(false); reset(); }} className="relative z-50">
         <div className="fixed inset-0 bg-black/30" aria-hidden="true" />
         <div className="fixed inset-0 flex items-center justify-center p-4">
           <DialogPanel className="bg-white dark:bg-gray-800 rounded-xl shadow-xl w-full max-w-lg flex flex-col max-h-[90vh]">

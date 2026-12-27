@@ -47,6 +47,7 @@ public class ProjectController : ControllerBase
 
     /// <summary>Creates a new project for the authenticated user's company.</summary>
     [HttpPost]
+    [Authorize(Roles = "CompanyOwner,Admin,User")]
     public async Task<ActionResult<ProjectDto>> CreateProject(CreateProjectDto dto)
     {
         var companyIdClaim = User.FindFirst("CompanyId");
@@ -71,6 +72,7 @@ public class ProjectController : ControllerBase
     }
 
     [HttpPut("{id}")]
+    [Authorize(Roles = "CompanyOwner,Admin,User")]
     public async Task<ActionResult<ProjectDto>> UpdateProject(int id, UpdateProjectDto dto)
     {
         var companyIdClaim = User.FindFirst("CompanyId");
