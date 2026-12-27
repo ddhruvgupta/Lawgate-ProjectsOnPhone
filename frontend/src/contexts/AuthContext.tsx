@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, type ReactNode } from 'react';
-import { apiService } from '../services/api';
+import { isAxiosError } from 'axios';
+import { apiService, SESSION_KEY } from '../services/api';
 import type { AuthContextType, User, RegisterRequest } from '../types/auth';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -7,44 +8,44 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  // Without the marker there is nothing to restore, so public pages render at once.
+  const [isLoading, setIsLoading] = useState(() => localStorage.getItem(SESSION_KEY) !== null);
 
-  // Load user and token from localStorage on mount
+  // Restore the session on mount, and follow login, logout and email verification in
+  // other tabs: they change the marker, which fires 'storage' here.
   useEffect(() => {
-    const storedToken = localStorage.getItem('token');
-    const storedUser = localStorage.getItem('user');
-
-    if (storedToken && storedUser) {
-      setToken(storedToken);
-      setUser(JSON.parse(storedUser));
-    }
-    setIsLoading(false);
-  }, []);
-
-  // Sync auth state across tabs — when another tab calls markEmailVerified(),
-  // logout(), or login(), the 'storage' event fires here and we re-read localStorage.
-  // We read both token and user atomically on any auth-key change to avoid a
-  // transient state where one is updated but the other still holds the old value,
-  // which could cause route-guard flicker.
-  useEffect(() => {
+    const clear = () => {
+      apiService.clearSession();
+      setToken(null);
+      setUser(null);
+    };
+    const restore = () =>
+      apiService
+        .refreshSession()
+        .catch((error: unknown) => {
+          // Keep the marker on a network error or 5xx, so a reload can try again.
+          if (isAxiosError(error) && error.response?.status === 401) clear();
+        })
+        .finally(() => setIsLoading(false));
     const handleStorage = (e: StorageEvent) => {
-      if (e.key !== 'user' && e.key !== 'token') return;
-      const storedToken = localStorage.getItem('token');
-      const storedUserRaw = localStorage.getItem('user');
-      let parsedUser: User | null = null;
-      if (storedUserRaw) {
-        try {
-          parsedUser = JSON.parse(storedUserRaw) as User;
-        } catch {
-          // Corrupted value — treat as logged-out
-          parsedUser = null;
-        }
-      }
-      setToken(storedToken);
-      setUser(parsedUser);
+      if (e.key !== SESSION_KEY) return;
+      if (e.newValue === null) {
+        clear();
+        apiService.endSession();
+      } else restore();
+    };
+
+    apiService.onSessionRefreshed = (session) => {
+      setToken(session.token);
+      setUser(session.user);
     };
     window.addEventListener('storage', handleStorage);
-    return () => window.removeEventListener('storage', handleStorage);
+    if (localStorage.getItem(SESSION_KEY) !== null) restore();
+
+    return () => {
+      apiService.onSessionRefreshed = null;
+      window.removeEventListener('storage', handleStorage);
+    };
   }, []);
 
   const login = async (email: string, password: string) => {
@@ -52,12 +53,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const response = await apiService.login({ email, password });
 
       if (response.success && response.data) {
-        const { token: newToken, refreshToken, user: newUser } = response.data;
+        const { token: newToken, user: newUser } = response.data;
         setToken(newToken);
         setUser(newUser);
-        localStorage.setItem('token', newToken);
-        localStorage.setItem('refreshToken', refreshToken);
-        localStorage.setItem('user', JSON.stringify(newUser));
       } else {
         throw new Error(response.message || 'Login failed');
       }
@@ -74,12 +72,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const response = await apiService.register(data);
 
       if (response.success && response.data) {
-        const { token: newToken, refreshToken, user: newUser } = response.data;
+        const { token: newToken, user: newUser } = response.data;
         setToken(newToken);
         setUser(newUser);
-        localStorage.setItem('token', newToken);
-        localStorage.setItem('refreshToken', refreshToken);
-        localStorage.setItem('user', JSON.stringify(newUser));
       } else {
         throw new Error(response.message || 'Registration failed');
       }
@@ -91,13 +86,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     }
   };
 
-  const logout = () => {
-    setToken(null);
-    setUser(null);
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('user');
-  };
+  const logout = () => apiService.logout();
 
   const forgotPassword = async (email: string) => {
     await apiService.forgotPassword(email);
@@ -117,12 +106,9 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   // function (e.g. from before the session was restored) checks the current
   // user rather than a stale one.
   const markEmailVerified = (userId: number) => {
-    setUser((prev) => {
-      if (!prev || prev.id !== userId) return prev;
-      const updatedUser = { ...prev, isEmailVerified: true };
-      localStorage.setItem('user', JSON.stringify(updatedUser));
-      return updatedUser;
-    });
+    setUser((prev) => (prev?.id === userId ? { ...prev, isEmailVerified: true } : prev));
+    // Other tabs re-read the user from the server.
+    if (localStorage.getItem(SESSION_KEY) !== null) localStorage.setItem(SESSION_KEY, String(Date.now()));
   };
 
   const value: AuthContextType = {

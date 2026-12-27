@@ -132,6 +132,23 @@ No schema change. The migrations for versions 1.0 – 1.6 above were replaced by
 
 ---
 
+## Version 1.8.0 - User Sessions (2026-12-26)
+
+### Tables Added
+- **UserSessions** — Id, UserId FK (cascade); one row per signed-in device
+- **RefreshTokens** — Id, SessionId FK (cascade), TokenHash (unique), ExpiresAt
+
+### Tables Modified
+- **Users** — removed `RefreshToken`, `RefreshTokenExpiry` and `ix_users_refreshtoken`
+
+### Breaking Changes
+- Everyone has to sign in again. Older API versions can't run on this schema: to roll the API back, revert this migration first
+
+### Migration
+`20261226173040_AddUserSessions`
+
+---
+
 ### Template for New Entries
 ```markdown
 ## Version X.Y.Z - Feature Name (YYYY-MM-DD)

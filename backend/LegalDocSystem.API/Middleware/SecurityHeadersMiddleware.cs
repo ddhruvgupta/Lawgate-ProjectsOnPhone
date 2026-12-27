@@ -3,12 +3,14 @@ namespace LegalDocSystem.API.Middleware;
 /// <summary>
 /// Adds security-hardening HTTP response headers.
 ///
-/// CSRF posture: This API uses stateless JWT Bearer tokens sent via the Authorization header.
+/// CSRF posture: API calls are authenticated by JWT Bearer tokens sent via the Authorization header.
 /// Browsers do not automatically attach Bearer tokens to cross-site requests (unlike cookies),
 /// so a forged cross-origin request cannot be authenticated unless the attacker can access
 /// and explicitly send the victim's token.
-/// If cookies are ever introduced for token storage, use SameSite=Strict (or appropriately
-/// restrictive) cookies and add ASP.NET Core's built-in AntiForgery services.
+/// The one cookie is the refresh token, read only by /api/auth/refresh and /api/auth/logout. It is
+/// Partitioned, so most browsers don't send it from another site's pages, and both endpoints require
+/// the X-Requested-With header, which another site can't add without passing CORS.
+/// Do the same for any other endpoint that reads a cookie.
 /// </summary>
 public class SecurityHeadersMiddleware
 {

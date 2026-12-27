@@ -1007,7 +1007,7 @@
                     },
                     {
                       "name": "Jwt__ExpiryMinutes",
-                      "value": "1440"
+                      "value": "15"
                     },
                     {
                       "name": "ConnectionStrings__BlobStorage",

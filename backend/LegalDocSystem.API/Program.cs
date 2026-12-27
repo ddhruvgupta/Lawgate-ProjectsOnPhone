@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using LegalDocSystem.Infrastructure.Data;
 using LegalDocSystem.Application.Interfaces;
 using LegalDocSystem.Infrastructure.Services;
@@ -74,19 +75,24 @@ builder.Services.AddScoped<IPlatformAdminService, PlatformAdminService>();
 // Register Background Services
 builder.Services.AddHostedService<DocumentCleanupService>();
 
-// Rate Limiting, per client IP — auth endpoints: 10 req/min; global: 100 req/min
+// Rate limiting — auth endpoints: 10 req/min per client IP; global: 100 req/min per signed-in user, else per IP
 // Disabled in Testing environment to avoid 429s in integration tests
 var isTesting = builder.Environment.IsEnvironment("Testing");
 builder.Services.AddRateLimiter(options =>
 {
-    options.AddPolicy("auth", context => PerIpLimiter(context, permitLimit: 10, queueLimit: 0));
-    options.AddPolicy("global", context => PerIpLimiter(context, permitLimit: 100, queueLimit: 5));
+    options.AddPolicy("auth", context => Limiter(ClientIp(context), permitLimit: 10, queueLimit: 0));
+    options.AddPolicy("global", context => Limiter(
+        // By user, so an office sharing one IP doesn't share one budget.
+        context.User.FindFirst(ClaimTypes.NameIdentifier) is { } id ? $"user:{id.Value}" : ClientIp(context),
+        permitLimit: 100, queueLimit: 5));
     options.RejectionStatusCode = 429;
 });
 
-RateLimitPartition<string> PerIpLimiter(HttpContext context, int permitLimit, int queueLimit) =>
+string ClientIp(HttpContext context) => context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+RateLimitPartition<string> Limiter(string key, int permitLimit, int queueLimit) =>
     RateLimitPartition.GetFixedWindowLimiter(
-        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        key,
         _ => new FixedWindowRateLimiterOptions
         {
             PermitLimit = isTesting ? int.MaxValue : permitLimit,
@@ -122,7 +128,9 @@ builder.Services.AddAuthentication(options =>
         ValidateIssuerSigningKey = true,
         ValidIssuer = jwtSettings["Issuer"],
         ValidAudience = jwtSettings["Audience"],
-        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey!))
+        IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(secretKey!)),
+        // The default 5 minutes would stretch a 15-minute token to 20. This app issues and checks its own tokens.
+        ClockSkew = TimeSpan.Zero
     };
 });
 
@@ -159,7 +167,6 @@ if (!app.Environment.IsDevelopment())
         // Acquire a PostgreSQL session-level advisory lock before running migrations.
         // This serialises concurrent startup migrations during scale-out events —
         // only one instance migrates at a time; others block until it completes.
-        // The lock is automatically released when this connection closes (scope disposal).
         const long MigrationLockId = 0x4C617767617465L; // "Lawgate" in ASCII as int64
         db.Database.OpenConnection();
         using (var lockCmd = db.Database.GetDbConnection().CreateCommand())
@@ -175,6 +182,11 @@ if (!app.Environment.IsDevelopment())
     {
         logger.LogError(ex, "Failed to apply database migrations on startup");
         throw;
+    }
+    finally
+    {
+        // Really close the connection when the scope ends: a pooled one would keep holding the lock.
+        Npgsql.NpgsqlConnection.ClearPool((Npgsql.NpgsqlConnection)db.Database.GetDbConnection());
     }
 }
 
@@ -212,12 +224,16 @@ app.UseHttpsRedirection();
 
 app.UseCors();
 
-app.UseRateLimiter();
-
 app.UseAuthentication();
+app.UseRateLimiter(); // after authentication: "global" counts per user
 app.UseAuthorization();
 
-app.MapControllers().RequireRateLimiting("global");
+// Not RequireRateLimiting("global"): that overrides the [EnableRateLimiting] attributes.
+app.MapControllers().Add(endpoint =>
+{
+    if (!endpoint.Metadata.OfType<EnableRateLimitingAttribute>().Any())
+        endpoint.Metadata.Add(new EnableRateLimitingAttribute("global"));
+});
 
 // Health check endpoint
 app.MapGet("/health", () => Results.Ok(new { 

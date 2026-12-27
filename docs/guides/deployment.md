@@ -170,7 +170,7 @@ az webapp config appsettings set `
     "Jwt__Key=$jwtSecretRef" `
     "Jwt__Issuer=lawgate-api" `
     "Jwt__Audience=lawgate-client" `
-    "Jwt__ExpiryMinutes=60" `
+    "Jwt__ExpiryMinutes=15" `
     "ASPNETCORE_ENVIRONMENT=Production"
 
 # Enable managed identity

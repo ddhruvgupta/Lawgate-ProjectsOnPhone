@@ -335,49 +335,109 @@ public class AuthControllerTests : IAsyncLifetime
 
     // ─── RefreshToken ──────────────────────────────────────────────────────
 
-    [Fact]
-    public async Task RefreshToken_WithValidToken_Returns200WithNewTokens()
+    // Cookies are handled by hand: the test client talks http, so it would never send a Secure cookie.
+    private HttpClient CreateCookielessClient() =>
+        _factory.CreateClient(new() { HandleCookies = false });
+
+    private static async Task<HttpResponseMessage> PostWithCookieAsync(HttpClient client, string url, string cookie)
     {
-        // Arrange: log in to get a refresh token
-        var loginResponse = await _client.PostAsJsonAsync("/api/auth/login", new
-        {
-            email = "owner@test.com",
-            password = "Test@1234"
-        });
-        loginResponse.EnsureSuccessStatusCode();
+        var request = new HttpRequestMessage(HttpMethod.Post, url);
+        request.Headers.Add("Cookie", cookie);
+        request.Headers.Add("X-Requested-With", "XMLHttpRequest");
+        return await client.SendAsync(request);
+    }
 
-        var loginJson = await loginResponse.Content.ReadAsStringAsync();
-        using var loginDoc = JsonDocument.Parse(loginJson);
-        var refreshToken = loginDoc.RootElement.GetProperty("data").GetProperty("refreshToken").GetString();
-        refreshToken.Should().NotBeNullOrWhiteSpace();
+    private static string RefreshSetCookie(HttpResponseMessage response) =>
+        response.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("refresh_token="));
 
-        // Act
-        var response = await _client.PostAsJsonAsync("/api/auth/refresh", new
-        {
-            refreshToken
-        });
-
-        // Assert
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var json = await response.Content.ReadAsStringAsync();
-        using var doc = JsonDocument.Parse(json);
-        doc.RootElement.GetProperty("data").GetProperty("token").GetString()
-            .Should().NotBeNullOrWhiteSpace();
-        doc.RootElement.GetProperty("data").GetProperty("refreshToken").GetString()
-            .Should().NotBeNullOrWhiteSpace();
+    private static async Task<HttpResponseMessage> LoginAsOwnerAsync(HttpClient client)
+    {
+        var response = await client.PostAsJsonAsync("/api/auth/login", new { email = "owner@test.com", password = "Test@1234" });
+        response.EnsureSuccessStatusCode();
+        return response;
     }
 
     [Fact]
-    public async Task RefreshToken_WithInvalidToken_Returns401()
+    public async Task Login_SendsRefreshTokenOnlyAsHttpOnlyCookie()
     {
-        // Act
-        var response = await _client.PostAsJsonAsync("/api/auth/refresh", new
-        {
-            refreshToken = "completely-invalid-token"
-        });
+        var response = await LoginAsOwnerAsync(CreateCookielessClient());
 
-        // Assert
+        RefreshSetCookie(response).ToLowerInvariant().Should()
+            .Contain("httponly").And.Contain("secure").And.Contain("samesite=none")
+            .And.Contain("partitioned").And.Contain("path=/api/auth");
+        (await response.Content.ReadAsStringAsync()).Should().NotContainEquivalentOf("refreshToken");
+    }
+
+    [Fact]
+    public async Task RefreshToken_WithCookie_Returns200WithNewTokenAndCookie()
+    {
+        var client = CreateCookielessClient();
+        var cookie = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+
+        var response = await PostWithCookieAsync(client, "/api/auth/refresh", cookie);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("data").GetProperty("token").GetString().Should().NotBeNullOrWhiteSpace();
+        RefreshSetCookie(response).Split(';')[0].Should().NotBe(cookie);
+    }
+
+    [Theory]
+    [InlineData("refresh_token=completely-invalid-token")]
+    [InlineData("unrelated=1")]
+    public async Task RefreshToken_WithoutValidCookie_Returns401(string cookie)
+    {
+        var response = await PostWithCookieAsync(CreateCookielessClient(), "/api/auth/refresh", cookie);
+
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Logout_EndsSessionAndExpiresCookie()
+    {
+        var client = CreateCookielessClient();
+        var cookie = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+
+        var logout = await PostWithCookieAsync(client, "/api/auth/logout", cookie);
+        var refresh = await PostWithCookieAsync(client, "/api/auth/refresh", cookie);
+
+        logout.StatusCode.Should().Be(HttpStatusCode.OK);
+        RefreshSetCookie(logout).Should().StartWith("refresh_token=;").And.Contain("1970");
+        refresh.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Logout_RevokesEveryTokenOfTheSession_ButNotOtherDevices()
+    {
+        var client = CreateCookielessClient();
+        var otherDevice = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+        var first = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+        // Two tabs refreshing together each get their own token.
+        var second = RefreshSetCookie(await PostWithCookieAsync(client, "/api/auth/refresh", first)).Split(';')[0];
+        var third = RefreshSetCookie(await PostWithCookieAsync(client, "/api/auth/refresh", first)).Split(';')[0];
+
+        await PostWithCookieAsync(client, "/api/auth/logout", second);
+
+        foreach (var cookie in new[] { first, second, third })
+            (await PostWithCookieAsync(client, "/api/auth/refresh", cookie)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        (await PostWithCookieAsync(client, "/api/auth/refresh", otherDevice)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("/api/auth/refresh")]
+    [InlineData("/api/auth/logout")]
+    public async Task CookieEndpoint_WithoutCsrfHeader_Returns400AndKeepsSession(string url)
+    {
+        var client = CreateCookielessClient();
+        var cookie = RefreshSetCookie(await LoginAsOwnerAsync(client)).Split(';')[0];
+        var forged = new HttpRequestMessage(HttpMethod.Post, url);
+        forged.Headers.Add("Cookie", cookie);
+
+        var response = await client.SendAsync(forged);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Headers.Contains("Set-Cookie").Should().BeFalse();
+        (await PostWithCookieAsync(client, "/api/auth/refresh", cookie)).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     // ─── ForgotPassword ────────────────────────────────────────────────────

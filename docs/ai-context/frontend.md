@@ -96,11 +96,10 @@ const { id } = useParams();  // From /users/:id
 
 ### Axios Interceptors
 ```typescript
-// Add token to ALL requests automatically
+// Add token to ALL requests automatically (kept in memory, never in localStorage)
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem('token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
   }
   return config;
 });
@@ -110,8 +109,7 @@ api.interceptors.response.use(
   response => response,
   error => {
     if (error.response?.status === 401) {
-      // Auto-logout on unauthorized
-      localStorage.removeItem('token');
+      // Real code: try POST /auth/refresh first, sign out only if that is a 401
       window.location.href = '/login';
     }
     return Promise.reject(error);

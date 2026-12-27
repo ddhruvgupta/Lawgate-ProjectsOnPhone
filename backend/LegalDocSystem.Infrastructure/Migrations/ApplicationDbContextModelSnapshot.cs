@@ -84,12 +84,12 @@ namespace LegalDocSystem.Infrastructure.Migrations
 
                     b.HasIndex("CompanyId", "CreatedAt");
 
-                    b.HasIndex("CompanyId", "EntityType", "CreatedAt")
-                        .HasDatabaseName("ix_auditlogs_company_entity");
-
                     b.HasIndex("EntityType", "EntityId");
 
                     b.HasIndex("UserId", "CreatedAt");
+
+                    b.HasIndex("CompanyId", "EntityType", "CreatedAt")
+                        .HasDatabaseName("ix_auditlogs_company_entity");
 
                     b.ToTable("AuditLogs");
                 });
@@ -382,6 +382,35 @@ namespace LegalDocSystem.Infrastructure.Migrations
                     b.ToTable("ProjectPermissions");
                 });
 
+            modelBuilder.Entity("LegalDocSystem.Domain.Entities.RefreshToken", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("SessionId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SessionId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("RefreshTokens");
+                });
+
             modelBuilder.Entity("LegalDocSystem.Domain.Entities.User", b =>
                 {
                     b.Property<int>("Id")
@@ -444,12 +473,6 @@ namespace LegalDocSystem.Infrastructure.Migrations
                     b.Property<string>("ProfileImageUrl")
                         .HasColumnType("text");
 
-                    b.Property<string>("RefreshToken")
-                        .HasColumnType("text");
-
-                    b.Property<DateTime?>("RefreshTokenExpiry")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<string>("ResetToken")
                         .HasColumnType("text");
 
@@ -467,14 +490,28 @@ namespace LegalDocSystem.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("RefreshToken")
-                        .HasDatabaseName("ix_users_refreshtoken")
-                        .HasFilter("\"RefreshToken\" IS NOT NULL");
-
                     b.HasIndex("CompanyId", "Email")
                         .IsUnique();
 
                     b.ToTable("Users");
+                });
+
+            modelBuilder.Entity("LegalDocSystem.Domain.Entities.UserSession", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId");
+
+                    b.ToTable("UserSessions");
                 });
 
             modelBuilder.Entity("LegalDocSystem.Domain.Entities.AuditLog", b =>
@@ -544,6 +581,17 @@ namespace LegalDocSystem.Infrastructure.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("LegalDocSystem.Domain.Entities.RefreshToken", b =>
+                {
+                    b.HasOne("LegalDocSystem.Domain.Entities.UserSession", "Session")
+                        .WithMany("RefreshTokens")
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Session");
+                });
+
             modelBuilder.Entity("LegalDocSystem.Domain.Entities.User", b =>
                 {
                     b.HasOne("LegalDocSystem.Domain.Entities.Company", "Company")
@@ -553,6 +601,17 @@ namespace LegalDocSystem.Infrastructure.Migrations
                         .IsRequired();
 
                     b.Navigation("Company");
+                });
+
+            modelBuilder.Entity("LegalDocSystem.Domain.Entities.UserSession", b =>
+                {
+                    b.HasOne("LegalDocSystem.Domain.Entities.User", "User")
+                        .WithMany("Sessions")
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("LegalDocSystem.Domain.Entities.Company", b =>
@@ -581,6 +640,13 @@ namespace LegalDocSystem.Infrastructure.Migrations
                     b.Navigation("Documents");
 
                     b.Navigation("ProjectPermissions");
+
+                    b.Navigation("Sessions");
+                });
+
+            modelBuilder.Entity("LegalDocSystem.Domain.Entities.UserSession", b =>
+                {
+                    b.Navigation("RefreshTokens");
                 });
 #pragma warning restore 612, 618
         }

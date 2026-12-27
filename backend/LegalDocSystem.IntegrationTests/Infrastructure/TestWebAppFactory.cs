@@ -50,7 +50,7 @@ public class TestWebAppFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
             // Add DbContext pointing to the test container
             services.AddDbContext<ApplicationDbContext>(options =>
-                options.UseNpgsql(_dbContainer.GetConnectionString()));
+                options.UseNpgsql(_dbContainer.GetConnectionString(), npgsql => npgsql.EnableRetryOnFailure(3)));
 
             // Remove background service — it queries DB before migrations run in tests
             var cleanupDescriptor = services.SingleOrDefault(

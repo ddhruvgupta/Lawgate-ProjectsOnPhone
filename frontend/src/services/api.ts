@@ -1,24 +1,37 @@
-import axios, { type AxiosInstance, type AxiosError } from 'axios';
+import axios, { isAxiosError, type AxiosInstance, type AxiosError } from 'axios';
 import type { ApiResponse, LoginRequest, RegisterRequest, TokenResponse, User } from '../types/auth';
 import type { Project, CreateProjectRequest, UpdateProjectRequest, Document, UploadDocumentRequest, UploadUrlResponse, TeamMember, CreateTeamMemberRequest, AuditLogsResponse, CompanyOverview, CompanyDetail, CompanyDocument, CompanyInfo } from '../types';
 import { config } from '../config';
 
+/**
+ * localStorage marker that this browser has a session. Holds no token or user data: the refresh
+ * token is in an HttpOnly cookie. Changing it tells other tabs to re-read the session.
+ */
+export const SESSION_KEY = 'session';
+
 class ApiService {
   private api: AxiosInstance;
-  private isRefreshing = false;
-  private pendingRequests: Array<(token: string | null) => void> = [];
+  // Memory only, so scripts can't read it from storage. Lost on reload; refreshSession() gets a new one.
+  private accessToken: string | null = null;
+  private refreshing: Promise<TokenResponse> | null = null;
+  /** Called after every refresh, as the cookie may now belong to a different or updated user. */
+  onSessionRefreshed: ((session: TokenResponse) => void) | null = null;
 
   constructor() {
+    // Left behind by versions that kept these in localStorage.
+    ['token', 'refreshToken', 'user'].forEach((key) => localStorage.removeItem(key));
+
     this.api = axios.create({
       baseURL: config.apiUrl,
-      headers: { 'Content-Type': 'application/json' },
+      // The API requires X-Requested-With where it reads the refresh cookie, against forged requests.
+      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+      withCredentials: true, // send and store the refresh cookie
       timeout: 15000, // 15 s — surfaces network errors promptly instead of hanging indefinitely
     });
 
     this.api.interceptors.request.use(
       (config) => {
-        const token = localStorage.getItem('token');
-        if (token) config.headers.Authorization = `Bearer ${token}`;
+        if (this.accessToken) config.headers.Authorization = `Bearer ${this.accessToken}`;
         return config;
       },
       (error) => Promise.reject(error)
@@ -29,53 +42,18 @@ class ApiService {
       async (error: AxiosError<ApiResponse<never>>) => {
         const originalRequest = error.config as typeof error.config & { _retry?: boolean };
 
-        const isAuthEndpoint = originalRequest.url?.includes('/auth/login') || originalRequest.url?.includes('/auth/register');
+        const isAuthEndpoint = ['/auth/login', '/auth/register', '/auth/refresh'].some((path) => originalRequest?.url?.includes(path));
 
         if (error.response?.status === 401 && !originalRequest._retry && !isAuthEndpoint) {
-          const storedRefreshToken = localStorage.getItem('refreshToken');
-
-          if (!storedRefreshToken) {
-            this._clearAuthAndRedirect();
-            return Promise.reject(error);
-          }
-
-          if (this.isRefreshing) {
-            // Queue this request until the refresh completes
-            return new Promise((resolve, reject) => {
-              this.pendingRequests.push((newToken) => {
-                if (!newToken) return reject(error);
-                originalRequest.headers!['Authorization'] = `Bearer ${newToken}`;
-                resolve(this.api(originalRequest));
-              });
-            });
-          }
-
           originalRequest._retry = true;
-          this.isRefreshing = true;
-
           try {
-            const response = await this.refreshTokens(storedRefreshToken);
-            if (response.success && response.data) {
-              const { token, refreshToken } = response.data;
-              localStorage.setItem('token', token);
-              localStorage.setItem('refreshToken', refreshToken);
-              this.api.defaults.headers.common['Authorization'] = `Bearer ${token}`;
-              this.pendingRequests.forEach((cb) => cb(token));
-              this.pendingRequests = [];
-              originalRequest.headers!['Authorization'] = `Bearer ${token}`;
-              return this.api(originalRequest);
-            } else {
-              this._clearAuthAndRedirect();
-              return Promise.reject(error);
-            }
-          } catch {
-            this.pendingRequests.forEach((cb) => cb(null));
-            this.pendingRequests = [];
-            this._clearAuthAndRedirect();
+            await this.refreshSession();
+          } catch (refreshError) {
+            // Only a 401 means the session is over; a network error or 5xx may pass.
+            if (isAxiosError(refreshError) && refreshError.response?.status === 401) this.endSession();
             return Promise.reject(error);
-          } finally {
-            this.isRefreshing = false;
           }
+          return this.api(originalRequest);
         }
 
         return Promise.reject(error);
@@ -83,37 +61,72 @@ class ApiService {
     );
   }
 
-  private _clearAuthAndRedirect() {
-    localStorage.removeItem('token');
-    localStorage.removeItem('refreshToken');
-    localStorage.removeItem('user');
+  /**
+   * Leaves for the login page once the session is over. A full page load, so data cached
+   * for this user is gone before someone else signs in.
+   */
+  endSession() {
+    this.clearSession();
     window.location.href = '/login';
+  }
+
+  /** Forgets the session in this browser. Does not end it on the server; see logout(). */
+  clearSession() {
+    this.accessToken = null;
+    localStorage.removeItem(SESSION_KEY);
+  }
+
+  /** Gets a new access token using the refresh cookie. Concurrent callers share one request. */
+  refreshSession(): Promise<TokenResponse> {
+    this.refreshing ??= this._requestSession().finally(() => {
+      this.refreshing = null;
+    });
+    return this.refreshing;
+  }
+
+  private async _requestSession(): Promise<TokenResponse> {
+    const marker = localStorage.getItem(SESSION_KEY);
+    const { data } = await this.api.post<ApiResponse<TokenResponse>>('/auth/refresh');
+    if (!data.data) throw new Error(data.message || 'Session refresh failed');
+
+    const markerNow = localStorage.getItem(SESSION_KEY);
+    // Another tab signed out meanwhile; the server has revoked the cookie this response set.
+    if (markerNow === null) throw new Error('Signed out');
+    // Another tab signed in or verified an email meanwhile, so this answer may be out of date.
+    if (markerNow !== marker) return this._requestSession();
+
+    this.accessToken = data.data.token;
+    this.onSessionRefreshed?.(data.data);
+    return data.data;
   }
 
   // ─── Auth ──────────────────────────────────────────────────────────────────
 
   async login(credentials: LoginRequest): Promise<ApiResponse<TokenResponse>> {
     const response = await this.api.post<ApiResponse<TokenResponse>>('/auth/login', credentials);
+    this._startSession(response.data);
     return response.data;
   }
 
   async register(data: RegisterRequest): Promise<ApiResponse<TokenResponse>> {
     const response = await this.api.post<ApiResponse<TokenResponse>>('/auth/register', data);
+    this._startSession(response.data);
     return response.data;
+  }
+
+  private _startSession(response: ApiResponse<TokenResponse>) {
+    if (!response.success || !response.data) return;
+    this.accessToken = response.data.token;
+    localStorage.setItem(SESSION_KEY, String(Date.now()));
+  }
+
+  async logout(): Promise<void> {
+    await this.api.post('/auth/logout');
+    this.endSession();
   }
 
   async getCurrentUser(): Promise<ApiResponse<User>> {
     const response = await this.api.get<ApiResponse<User>>('/auth/me');
-    return response.data;
-  }
-
-  async refreshTokens(refreshToken: string): Promise<ApiResponse<TokenResponse>> {
-    // Use raw axios to avoid the interceptor triggering infinitely
-    const response = await axios.post<ApiResponse<TokenResponse>>(
-      `${config.apiUrl}/auth/refresh`,
-      { refreshToken },
-      { headers: { 'Content-Type': 'application/json' } }
-    );
     return response.data;
   }
 

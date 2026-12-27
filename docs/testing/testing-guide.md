@@ -43,7 +43,7 @@
 
 **Expected Results**:
 - ✅ Form submits without errors
-- ✅ JWT token saved to localStorage
+- ✅ `refresh_token` cookie set (HttpOnly); no token in localStorage
 - ✅ Redirects to `/dashboard`
 - ✅ Dashboard shows welcome message: "Welcome back, John Doe"
 - ✅ Stats cards show initial data
@@ -66,12 +66,12 @@
 
 **Expected Results**:
 - ✅ Redirects to `/login`
-- ✅ Token removed from localStorage
+- ✅ `refresh_token` cookie removed; reloading stays signed out
 - ✅ User state cleared
 
 **What This Tests**:
 - Auth Context logout function
-- localStorage cleanup
+- Session ended on the server
 - Route protection
 
 ### 4. Test Login Flow
@@ -89,7 +89,7 @@
 - ✅ New JWT token received
 - ✅ Redirects to `/dashboard`
 - ✅ Dashboard shows user information
-- ✅ Token stored in localStorage
+- ✅ `refresh_token` cookie set (HttpOnly); no token in localStorage
 
 **What This Tests**:
 - Login endpoint
@@ -147,7 +147,7 @@
 - ✅ User information still displayed
 
 **What This Tests**:
-- localStorage token persistence
+- Session restored from the refresh cookie
 - Auth Context initialization
 - Token reload on app start
 
@@ -276,7 +276,7 @@ After completing all tests, you should have:
 ### Integration ✅
 - Frontend → Backend communication
 - JWT token flow
-- localStorage persistence
+- Session persistence (refresh cookie)
 - Protected route guards
 - Error handling
 - User registration & login

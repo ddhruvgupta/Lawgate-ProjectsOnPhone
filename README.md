@@ -10,7 +10,7 @@ Built with React, .NET Clean Architecture, PostgreSQL, and Azure.
 **Live on Azure.** Every push to `main` runs CI and deploys the backend (App Service) and frontend (Static Web Apps).
 
 - **Working**: sign-up, email verification, invites, password reset, projects, document upload/view/download, team management, activity log, platform admin
-- **Before launch**: open security findings (tokens in `localStorage`, 24-hour access tokens) and post-deployment checks
+- **Before launch**: set the live access-token lifetime to 15 minutes, and post-deployment checks
 - **In progress**: move to Azure SQL and App Service F1 (PR #51, draft)
 - **Not built yet**: firm-wide document library, document versioning and tagging endpoints, billing, search
 

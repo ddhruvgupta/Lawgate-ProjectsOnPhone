@@ -168,7 +168,7 @@ curl http://localhost:5059/api/health
     "Key": "development-key-change-in-production-must-be-at-least-32-characters",
     "Issuer": "lawgate-api",
     "Audience": "lawgate-client",
-    "ExpiryMinutes": 60
+    "ExpiryMinutes": 15
   },
   "Logging": {
     "LogLevel": {

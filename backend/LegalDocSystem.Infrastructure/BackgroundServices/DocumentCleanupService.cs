@@ -1,3 +1,4 @@
+using LegalDocSystem.Application.Interfaces;
 using LegalDocSystem.Domain.Enums;
 using LegalDocSystem.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
@@ -30,11 +31,20 @@ public class DocumentCleanupService : BackgroundService
         {
             try
             {
-                await CleanupPendingDocumentsAsync(stoppingToken);
+                await CleanupDocumentsAsync(stoppingToken);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error occurred while cleaning up pending documents.");
+                _logger.LogError(ex, "Error occurred while cleaning up documents.");
+            }
+
+            try
+            {
+                await DeleteExpiredRefreshTokensAsync(stoppingToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error occurred while deleting expired refresh tokens.");
             }
 
             await Task.Delay(_checkInterval, stoppingToken);
@@ -43,22 +53,40 @@ public class DocumentCleanupService : BackgroundService
         _logger.LogInformation("Document Cleanup Service is stopping.");
     }
 
-    private async Task CleanupPendingDocumentsAsync(CancellationToken stoppingToken)
+    private async Task DeleteExpiredRefreshTokensAsync(CancellationToken stoppingToken)
     {
         using var scope = _serviceProvider.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        await context.RefreshTokens.Where(t => t.ExpiresAt < DateTime.UtcNow).ExecuteDeleteAsync(stoppingToken);
+        await context.UserSessions.Where(s => !s.RefreshTokens.Any()).ExecuteDeleteAsync(stoppingToken);
+    }
+
+    /// <summary>Removes unfinished uploads and deleted documents, together with their files.</summary>
+    public async Task CleanupDocumentsAsync(CancellationToken stoppingToken)
+    {
+        using var scope = _serviceProvider.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var blobStorage = scope.ServiceProvider.GetRequiredService<IBlobStorageService>();
 
         var expirationDate = DateTime.UtcNow.Subtract(_expirationThreshold);
 
-        var expiredDocuments = await context.Documents
-            .Where(d => d.Status == DocumentStatus.Pending && d.CreatedAt < expirationDate)
-            .ToListAsync(stoppingToken);
+        // Mark first, so a late confirm can't activate a document whose file is being removed.
+        await context.Documents
+            .Where(d => (d.Status == DocumentStatus.Pending || d.Status == DocumentStatus.Failed) && d.CreatedAt < expirationDate)
+            .ExecuteUpdateAsync(s => s.SetProperty(d => d.IsDeleted, true), stoppingToken);
 
-        if (expiredDocuments.Any())
+        var deleted = context.Documents.IgnoreQueryFilters().Where(d => d.IsDeleted);
+        foreach (var document in await deleted.AsNoTracking().ToListAsync(stoppingToken))
         {
-            _logger.LogInformation("Cleaning up {Count} expired pending documents.", expiredDocuments.Count);
-            context.Documents.RemoveRange(expiredDocuments);
-            await context.SaveChangesAsync(stoppingToken);
+            try
+            {
+                await blobStorage.DeleteAsync(document.BlobStoragePath, document.BlobContainerName);
+                await deleted.Where(d => d.Id == document.Id).ExecuteDeleteAsync(stoppingToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogError(ex, "Could not remove deleted document {DocumentId}; will retry", document.Id);
+            }
         }
     }
 }
