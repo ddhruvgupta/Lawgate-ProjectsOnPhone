@@ -193,8 +193,9 @@ class ApiService {
     return response.data;
   }
 
-  async getDownloadUrl(id: number): Promise<string> {
-    const response = await this.api.get<{ downloadUrl: string }>(`/documents/${id}/download-url`);
+  /** With `download`, the browser saves the file instead of displaying it. */
+  async getDownloadUrl(id: number, download = false): Promise<string> {
+    const response = await this.api.get<{ downloadUrl: string }>(`/documents/${id}/download-url`, { params: { download } });
     return response.data.downloadUrl;
   }
 

@@ -52,10 +52,10 @@ public class DocumentController : ControllerBase
 
     /// <summary>Returns a short-lived SAS download URL for the specified document.</summary>
     [HttpGet("{id}/download-url")]
-    public async Task<ActionResult<object>> GetDownloadUrl(int id)
+    public async Task<ActionResult<object>> GetDownloadUrl(int id, [FromQuery] bool download = false)
     {
         var userId = int.Parse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "0");
-        var url = await _documentService.GenerateDownloadUrlAsync(id, userId);
+        var url = await _documentService.GenerateDownloadUrlAsync(id, userId, download);
         return Ok(new { downloadUrl = url });
     }
 

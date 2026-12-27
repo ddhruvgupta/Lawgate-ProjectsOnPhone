@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { User, AuthContextType } from '../types/auth'
 import type { Document, Project, UploadUrlResponse } from '../types'
 
@@ -36,6 +36,7 @@ vi.mock('../services/api', () => ({
 
 // ── Dynamic import (after mocks are in place) ─────────────────────────────────
 const { ProjectDetailPage } = await import('./ProjectDetailPage')
+const { COMPANY_QUERY_KEY } = await import('../hooks/useCompany')
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -99,7 +100,7 @@ function renderPage(role: User['role'] = 'CompanyOwner') {
   })
   mockUseAuth.mockReturnValue(makeAuthContext(role))
 
-  return render(
+  const view = render(
     <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/projects/${PROJECT_ID}`]}>
         <Routes>
@@ -109,6 +110,7 @@ function renderPage(role: User['role'] = 'CompanyOwner') {
       </MemoryRouter>
     </QueryClientProvider>
   )
+  return { ...view, qc }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -121,6 +123,7 @@ describe('ProjectDetailPage', () => {
   })
 
   afterEach(() => {
+    onlineManager.setOnline(true)
     vi.unstubAllGlobals()
   })
 
@@ -397,8 +400,43 @@ describe('ProjectDetailPage', () => {
     await userEvent.click(downloadBtn)
 
     await waitFor(() => {
-      expect(mockApiService.getDownloadUrl).toHaveBeenCalledWith(sampleDocument.id)
+      expect(mockApiService.getDownloadUrl).toHaveBeenCalledWith(sampleDocument.id, true)
     })
+  })
+
+  it('downloads in a hidden frame and shows a toast if storage returns an error page', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    mockApiService.getDownloadUrl.mockResolvedValue('https://fake.blob/brief.pdf?sas=read')
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Download'))
+
+    const frame = await screen.findByTitle('Document download')
+    expect(frame).toHaveAttribute('src', 'https://fake.blob/brief.pdf?sas=read')
+    expect(mockShowToast).not.toHaveBeenCalled()
+
+    fireEvent.load(frame)
+    expect(mockShowToast).toHaveBeenCalledWith('Failed to download document', 'error')
+    expect(screen.queryByTitle('Document download')).not.toBeInTheDocument()
+  })
+
+  it('keeps an earlier download running when another one starts', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument, { ...sampleDocument, id: 2, fileName: 'other.pdf' }])
+    mockApiService.getDownloadUrl.mockImplementation((id: number) => Promise.resolve(`https://fake.blob/${id}`))
+
+    renderPage()
+    await userEvent.click((await screen.findAllByTitle('Download'))[0])
+    const first = await screen.findByTitle('Document download')
+    const firstUrl = first.getAttribute('src')
+    await userEvent.click(screen.getAllByTitle('Download')[1])
+
+    await waitFor(() => expect(screen.getAllByTitle('Document download')).toHaveLength(2))
+    expect(first).toBeInTheDocument()
+    expect(first).toHaveAttribute('src', firstUrl)
+
+    // A failure removes only its own frame.
+    fireEvent.load(screen.getAllByTitle('Document download')[1])
+    expect(screen.getAllByTitle('Document download')).toEqual([first])
   })
 
   it('shows error toast when download fails', async () => {
@@ -416,21 +454,143 @@ describe('ProjectDetailPage', () => {
     })
   })
 
+  // ── View ──────────────────────────────────────────────────────────────────
+
+  it('opens the document in a new tab', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    mockApiService.getDownloadUrl.mockResolvedValue('https://fake.blob/brief.pdf?sas=read')
+    const tab = { opener: window, location: { href: '' }, close: vi.fn() }
+    const open = vi.fn().mockReturnValue(tab)
+    vi.stubGlobal('open', open)
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Open in new tab'))
+
+    await waitFor(() => expect(tab.location.href).toBe('https://fake.blob/brief.pdf?sas=read'))
+    expect(open).toHaveBeenCalledWith('', '_blank')
+    expect(tab.opener).toBeNull()
+    expect(screen.getByText('brief.pdf')).toBeInTheDocument()
+  })
+
+  it('closes the new tab and shows an error when the link cannot be fetched', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    mockApiService.getDownloadUrl.mockRejectedValue(new Error('Not found'))
+    const tab = { opener: window, location: { href: '' }, close: vi.fn() }
+    vi.stubGlobal('open', vi.fn().mockReturnValue(tab))
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Open in new tab'))
+
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('Failed to get preview link', 'error'))
+    expect(tab.close).toHaveBeenCalled()
+  })
+
+  it('tells the user when the browser blocks the new tab', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    vi.stubGlobal('open', vi.fn().mockReturnValue(null))
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Open in new tab'))
+
+    expect(mockShowToast).toHaveBeenCalledWith(expect.stringContaining('blocked'), 'error')
+    expect(mockApiService.getDownloadUrl).not.toHaveBeenCalled()
+  })
+
   // ── Delete document ───────────────────────────────────────────────────────
 
-  it('calls deleteDocument when delete button clicked (owner)', async () => {
+  it('does not delete a document when the confirmation is cancelled', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Delete'))
+    await screen.findByRole('dialog')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(mockApiService.deleteDocument).not.toHaveBeenCalled()
+    expect(screen.getByText('brief.pdf')).toBeInTheDocument()
+  })
+
+  it('removes the row before the server replies, then shows a toast', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValueOnce([sampleDocument]).mockResolvedValue([])
+    let finishDelete = () => {}
+    mockApiService.deleteDocument.mockReturnValue(new Promise<void>((resolve) => { finishDelete = resolve }))
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Delete'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+
+    await waitFor(() => expect(screen.queryByText('brief.pdf')).not.toBeInTheDocument())
+    expect(mockApiService.deleteDocument).toHaveBeenCalledWith(sampleDocument.id)
+    expect(mockShowToast).not.toHaveBeenCalled()
+
+    finishDelete()
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('"brief.pdf" deleted', 'success'))
+  })
+
+  it('keeps the row hidden when the list reloads during a delete', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument, { ...sampleDocument, id: 2, fileName: 'other.pdf' }])
+    mockApiService.deleteDocument.mockReturnValue(new Promise(() => {}))
+
+    const { qc } = renderPage()
+    await screen.findByText('brief.pdf')
+    await userEvent.click(screen.getAllByTitle('Delete')[0])
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+    await waitFor(() => expect(screen.queryByText('brief.pdf')).not.toBeInTheDocument())
+
+    // Same reload that a finished upload triggers; the server still lists the document.
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument, { ...sampleDocument, id: 3, fileName: 'uploaded.pdf' }])
+    await act(() => qc.invalidateQueries({ queryKey: ['documents', PROJECT_ID] }))
+
+    await screen.findByText('uploaded.pdf')
+    expect(screen.queryByText('brief.pdf')).not.toBeInTheDocument()
+  })
+
+  it('fails at once instead of waiting when offline', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    mockApiService.deleteDocument.mockRejectedValue(new Error('Network Error'))
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Delete'))
+    onlineManager.setOnline(false)
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('Failed to delete "brief.pdf"', 'error'))
+    expect(await screen.findByText('brief.pdf')).toBeInTheDocument()
+  })
+
+  it('refreshes the storage bar and project details after a delete', async () => {
     mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
     mockApiService.deleteDocument.mockResolvedValue(undefined)
 
-    renderPage('CompanyOwner')
+    const { qc } = renderPage()
+    qc.setQueryData(COMPANY_QUERY_KEY, { storageUsedBytes: 2048 })
+    await userEvent.click(await screen.findByTitle('Delete'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+
+    await waitFor(() => expect(qc.getQueryState(COMPANY_QUERY_KEY)?.isInvalidated).toBe(true))
+    await waitFor(() => expect(mockApiService.getProject).toHaveBeenCalledTimes(2))
+  })
+
+  it('puts the row back and shows an error when delete fails', async () => {
+    // The refetch never answers, so the row must come back without it.
+    mockApiService.getProjectDocuments
+      .mockResolvedValueOnce([sampleDocument])
+      .mockReturnValue(new Promise(() => {}))
+    mockApiService.deleteDocument.mockRejectedValue(new Error('Server error'))
+
+    renderPage()
+    await userEvent.click(await screen.findByTitle('Delete'))
+    await userEvent.click(await screen.findByRole('button', { name: 'Delete Document' }))
+
+    await waitFor(() => expect(mockShowToast).toHaveBeenCalledWith('Failed to delete "brief.pdf"', 'error'))
+    expect(await screen.findByText('brief.pdf')).toBeInTheDocument()
+  })
+
+  it('hides the document delete button for roles the API refuses', async () => {
+    mockApiService.getProjectDocuments.mockResolvedValue([sampleDocument])
+    renderPage('User')
     await screen.findByText('brief.pdf')
-
-    // Delete button has title="Delete" (icon-only button)
-    const deleteBtn = screen.getByTitle('Delete')
-    await userEvent.click(deleteBtn)
-
-    await waitFor(() => {
-      expect(mockApiService.deleteDocument).toHaveBeenCalledWith(sampleDocument.id)
-    })
+    expect(screen.queryByTitle('Delete')).not.toBeInTheDocument()
   })
 })

@@ -10,7 +10,8 @@ namespace LegalDocSystem.Application.Interfaces
         Task<Stream> DownloadAsync(string fileName, string containerName);
         Task DeleteAsync(string fileName, string containerName);
         Task EnsureContainerExistsAsync(string containerName);
-        string GetSasUri(string fileName, string containerName, StorageAccessPermissions permissions, int expirationMinutes = 60);
+        /// <param name="downloadFileName">When set, browsers save the file under this name instead of displaying it.</param>
+        string GetSasUri(string fileName, string containerName, StorageAccessPermissions permissions, int expirationMinutes = 60, string? downloadFileName = null);
         Task<long> GetBlobSizeAsync(string fileName, string containerName);
         Task SetBlobTagsAsync(string fileName, string containerName, IDictionary<string, string> tags);
     }
