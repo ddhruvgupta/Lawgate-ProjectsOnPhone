@@ -147,10 +147,10 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Test container networking
 
 ### Testing Setup
-- [x] Setup backend unit tests (xUnit) — 105 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 160 tests, all passing
+- [x] Setup backend unit tests (xUnit) — 106 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 161 tests, all passing
 - [x] Create sample tests
-- [x] Setup integration tests — 117 tests, all passing (xUnit + Testcontainers)
+- [x] Setup integration tests — 118 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
 
 ## Phase 6: Advanced Features ✅ COMPLETE
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (106), integration tests (117), frontend type-check + lint + unit tests (145) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (106), integration tests (118), frontend type-check + lint + unit tests (145) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
@@ -277,7 +277,7 @@ Must fix:
 - [x] **AUD-05** — emails are case-sensitive: `Owner@Test.com` can't sign in as `owner@test.com`, and both can exist (proven)
 - [x] **AUD-06** — Viewers can create and edit projects and upload documents through the API (proven for creating projects)
 - [x] **AUD-07** — an admin can deactivate the firm's owner through the API (proven)
-- [ ] **AUD-08** — uploads started together can exceed the storage quota (proven: 180%)
+- [x] **AUD-08** — uploads started together can exceed the storage quota (proven: 180%)
 
 Should fix:
 

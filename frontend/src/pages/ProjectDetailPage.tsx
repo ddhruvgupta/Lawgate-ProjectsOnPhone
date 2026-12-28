@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
+import { isAxiosError } from 'axios';
 import { useQuery, useMutation, useMutationState, useQueryClient } from '@tanstack/react-query';
 import { useForm, type Resolver } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -268,7 +269,8 @@ export const ProjectDetailPage: React.FC = () => {
       setUploadOpen(false);
     } catch (err) {
       console.error('[Upload] Failed', err);
-      showToast('Upload failed. Please try again.', 'error');
+      const reason = isAxiosError<{ message?: string }>(err) && err.response?.status === 400 && err.response.data?.message;
+      showToast(reason || 'Upload failed. Please try again.', 'error');
     } finally {
       setIsUploading(false);
       setUploadProgress(0);

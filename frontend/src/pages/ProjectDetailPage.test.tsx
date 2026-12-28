@@ -313,8 +313,13 @@ describe('ProjectDetailPage', () => {
     })
   })
 
-  it('shows error toast when upload fails', async () => {
-    mockApiService.generateUploadUrl.mockRejectedValue(new Error('Server error'))
+  it.each([
+    ['the reason when the server refuses it',
+      Object.assign(new Error('400'), { isAxiosError: true, response: { status: 400, data: { message: 'Company storage quota exceeded' } } }),
+      'Company storage quota exceeded'],
+    ['a general message otherwise', new Error('Server error'), 'Upload failed. Please try again.'],
+  ])('when an upload fails, shows %s', async (_, error, message) => {
+    mockApiService.generateUploadUrl.mockRejectedValue(error)
 
     renderPage()
     await waitForHeading()
@@ -330,7 +335,7 @@ describe('ProjectDetailPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Upload' }))
 
     await waitFor(() => {
-      expect(mockShowToast).toHaveBeenCalledWith('Upload failed. Please try again.', 'error')
+      expect(mockShowToast).toHaveBeenCalledWith(message, 'error')
     })
   })
 

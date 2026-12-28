@@ -529,6 +529,40 @@ public class DocumentControllerTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ParallelUploads_CannotExceedTheQuota()
+    {
+        var projectId = await GetProjectIdAsync();
+        var before = await StorageUsedAsync();
+        var quota = await WithDbAsync(db => db.Users.Where(u => u.Email == "owner@test.com").Select(u => u.Company.StorageQuotaBytes).SingleAsync());
+        await SetStorageUsedAsync(quota - 3_000); // room for exactly three
+        try
+        {
+            var docs = new List<(int Id, string Blob)>();
+            for (var i = 0; i < 6; i++) docs.Add(await UploadAsync(projectId, 1000, confirm: false));
+
+            var confirms = await Task.WhenAll(docs.Select(d => _client.PostAsync($"/api/documents/{d.Id}/confirm", null)));
+
+            (await StorageUsedAsync()).Should().Be(quota);
+            confirms.Count(r => r.StatusCode == HttpStatusCode.OK).Should().Be(3);
+            for (var i = 0; i < docs.Count; i++)
+            {
+                var accepted = confirms[i].StatusCode == HttpStatusCode.OK;
+                var id = docs[i].Id;
+                _fakeBlob.HasBlob(docs[i].Blob).Should().Be(accepted);
+                (await WithDbAsync(db => db.Documents.SingleAsync(d => d.Id == id))).Status
+                    .Should().Be(accepted ? DocumentStatus.Active : DocumentStatus.Failed);
+                if (accepted) continue;
+                confirms[i].StatusCode.Should().Be(HttpStatusCode.BadRequest);
+                (await confirms[i].Content.ReadAsStringAsync()).Should().Contain("Company storage quota exceeded");
+            }
+        }
+        finally
+        {
+            await SetStorageUsedAsync(before);
+        }
+    }
+
+    [Fact]
     public async Task ConfirmUpload_SentTwice_CountsTheFileOnce()
     {
         var projectId = await GetProjectIdAsync();

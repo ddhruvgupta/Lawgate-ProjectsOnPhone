@@ -12,6 +12,7 @@ namespace LegalDocSystem.Infrastructure.Services
     public class DocumentService : IDocumentService
     {
         private const string UploadFailedMessage = "This upload has failed. Please upload the file again.";
+        private const string QuotaExceededMessage = "Company storage quota exceeded";
 
         private readonly ApplicationDbContext _context;
         private readonly IBlobStorageService _blobStorageService;
@@ -61,7 +62,7 @@ namespace LegalDocSystem.Infrastructure.Services
 
             if (company.StorageUsedBytes + dto.FileSizeBytes > company.StorageQuotaBytes)
             {
-                throw new InvalidOperationException("Company storage quota exceeded");
+                throw new InvalidOperationException(QuotaExceededMessage);
             }
 
             string containerName = $"company-{user.CompanyId}";
@@ -146,14 +147,7 @@ namespace LegalDocSystem.Infrastructure.Services
             // Check if user cheated on size
             if (actualSize > document.FileSizeBytes)
             {
-                // Delete the malicious blob, unless a parallel confirm has already accepted and counted the document
-                var failed = await _context.Documents
-                    .Where(d => d.Id == documentId && d.Status != DocumentStatus.Active)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(d => d.Status, DocumentStatus.Failed)
-                        .SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
-                if (failed == 1)
-                    await _blobStorageService.DeleteAsync(document.BlobStoragePath, document.BlobContainerName);
+                await RejectUploadAsync(document);
                 throw new InvalidOperationException("Uploaded file exceeds the requested size limit. File deleted.");
             }
 
@@ -172,19 +166,32 @@ namespace LegalDocSystem.Infrastructure.Services
                 throw;
             }
             
+            var overQuota = false;
             var strategy = _context.Database.CreateExecutionStrategy();
-            await strategy.ExecuteInTransactionAsync(async () =>
+            try
             {
-                // Only the request that activates the document counts it, so a repeated confirm can't add it twice.
-                // The actual size may be slightly smaller than declared; we accept it.
-                var activated = await _context.Documents
-                    .Where(d => d.Id == documentId && d.Status == DocumentStatus.Pending)
-                    .ExecuteUpdateAsync(s => s
-                        .SetProperty(d => d.Status, DocumentStatus.Active)
-                        .SetProperty(d => d.FileSizeBytes, actualSize)
-                        .SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
-                if (activated == 1) await ChangeStorageUsedAsync(document.UploadedBy.CompanyId, actualSize);
-            }, () => _context.Documents.AnyAsync(d => d.Id == documentId && d.Status == DocumentStatus.Active));
+                await strategy.ExecuteInTransactionAsync(async () =>
+                {
+                    // Only the request that activates the document counts it, so a repeated confirm can't add it twice.
+                    // The actual size may be slightly smaller than declared; we accept it.
+                    var activated = await _context.Documents
+                        .Where(d => d.Id == documentId && d.Status == DocumentStatus.Pending)
+                        .ExecuteUpdateAsync(s => s
+                            .SetProperty(d => d.Status, DocumentStatus.Active)
+                            .SetProperty(d => d.FileSizeBytes, actualSize)
+                            .SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
+                    if (activated == 1 && !await TryChangeStorageUsedAsync(document.UploadedBy.CompanyId, actualSize))
+                    {
+                        overQuota = true;
+                        throw new InvalidOperationException(QuotaExceededMessage); // undoes the activation
+                    }
+                }, () => _context.Documents.AnyAsync(d => d.Id == documentId && d.Status == DocumentStatus.Active));
+            }
+            catch (InvalidOperationException) when (overQuota)
+            {
+                await RejectUploadAsync(document);
+                throw;
+            }
 
             // Another request may have deleted or failed the document meanwhile.
             await _context.Entry(document).ReloadAsync();
@@ -277,7 +284,7 @@ namespace LegalDocSystem.Infrastructure.Services
 
                 // Only confirmed uploads were added to the total.
                 if (current.Status == DocumentStatus.Active)
-                    await ChangeStorageUsedAsync(document.UploadedBy.CompanyId, -current.FileSizeBytes);
+                    await TryChangeStorageUsedAsync(document.UploadedBy.CompanyId, -current.FileSizeBytes);
             }, async () => !await row.AnyAsync());
 
             try
@@ -291,11 +298,24 @@ namespace LegalDocSystem.Infrastructure.Services
             }
         }
 
-        // The database does the maths, so parallel requests can't overwrite each other's change.
-        private Task ChangeStorageUsedAsync(int companyId, long bytes) =>
-            _context.Companies
-                .Where(c => c.Id == companyId)
-                .ExecuteUpdateAsync(s => s.SetProperty(c => c.StorageUsedBytes, c => Math.Max(0, c.StorageUsedBytes + bytes)));
+        // The database does the check and the maths, so parallel requests can't pass the quota or overwrite each other's change.
+        // False: the added bytes don't fit in the quota.
+        private async Task<bool> TryChangeStorageUsedAsync(int companyId, long bytes) =>
+            await _context.Companies
+                .Where(c => c.Id == companyId && (bytes <= 0 || c.StorageUsedBytes + bytes <= c.StorageQuotaBytes))
+                .ExecuteUpdateAsync(s => s.SetProperty(c => c.StorageUsedBytes, c => Math.Max(0, c.StorageUsedBytes + bytes))) == 1;
+
+        /// <summary>Fails the upload and removes its file, unless a parallel confirm has already accepted and counted it.</summary>
+        private async Task RejectUploadAsync(Document document)
+        {
+            var failed = await _context.Documents
+                .Where(d => d.Id == document.Id && d.Status != DocumentStatus.Active)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(d => d.Status, DocumentStatus.Failed)
+                    .SetProperty(d => d.UpdatedAt, DateTime.UtcNow));
+            if (failed == 1)
+                await _blobStorageService.DeleteAsync(document.BlobStoragePath, document.BlobContainerName);
+        }
 
         private static DocumentDto MapToDto(Document doc, string uploaderName)
         {
