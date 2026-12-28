@@ -11,6 +11,8 @@ export function formatDate(date: string | Date): string {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
+    // "2026-03-01" has no time and is parsed as UTC midnight, still the day before in the US.
+    timeZone: typeof date === 'string' && date.length === 10 ? 'UTC' : undefined,
   }).format(new Date(date));
 }
 

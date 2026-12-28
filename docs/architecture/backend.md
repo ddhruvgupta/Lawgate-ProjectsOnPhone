@@ -43,7 +43,7 @@ backend/
 │   └── Migrations/                # EF Core migration history
 ├── LegalDocSystem.API/            # Web API entry point
 │   ├── Controllers/               # 8 controllers
-│   ├── Middleware/                 # GlobalExceptionMiddleware, SecurityHeadersMiddleware, InputSanitizationMiddleware
+│   ├── Middleware/                 # GlobalExceptionMiddleware, SecurityHeadersMiddleware
 │   ├── Program.cs                 # DI registration, middleware pipeline
 │   └── appsettings.json           # Configuration template
 ├── LegalDocSystem.UnitTests/
@@ -288,11 +288,12 @@ The refresh token travels only in the `refresh_token` cookie: `HttpOnly; Secure;
 - **Tokens**: JWT (HS256), 15-minute access token + refresh token in an `HttpOnly` cookie (SHA-256 hashed, rotated on use)
 - **Multi-tenancy**: Every EF Core query filtered by `CompanyId` — users can only see their company's data
 - **RBAC**: Role checked at controller level (`[Authorize(Roles = "...")]`). Viewers can only read. Only owners can add owners, nobody can assign platform roles, and owners can't be deactivated
+- **Emails**: `ApplicationDbContext` trims and lowercases user and company emails, both when saving and in queries
 - **Email verification**: Login is blocked until email address is verified
 - **Rate limiting**: fixed window — auth endpoints: 10 req/min per client IP; all other endpoints, `/auth/refresh` and `/auth/logout`: 100 req/min per signed-in user, or per IP when signed out. On App Service the IP comes from `X-Forwarded-For`; elsewhere that header is ignored, because callers could fake it
 - **Invitations**: the invite email links to `/verify-email`; the token lasts 7 days (24 hours for sign-up and resend) and only its hash is stored
 - **Security headers**: `X-Content-Type-Options`, `X-Frame-Options`, `Content-Security-Policy`, `Referrer-Policy`, `Cross-Origin-Resource-Policy`, `Permissions-Policy`
-- **Input sanitization**: `InputSanitizationMiddleware` strips HTML/script tags from all JSON request bodies
+- **HTML in user text**: saved as typed and escaped where it is shown (React, email templates)
 - **Project-level permissions**: `ProjectPermission` entity for fine-grained access
 - **Audit trail**: All mutating actions logged with before/after values, IP, user agent
 - **Global exception handling**: Consistent error response format, no stack traces in production

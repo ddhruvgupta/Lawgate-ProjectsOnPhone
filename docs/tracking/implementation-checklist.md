@@ -148,9 +148,9 @@ Use this checklist to track your progress in implementing the full application.
 
 ### Testing Setup
 - [x] Setup backend unit tests (xUnit) — 105 tests, all passing
-- [x] Setup frontend unit tests (Vitest) — 159 tests, all passing
+- [x] Setup frontend unit tests (Vitest) — 160 tests, all passing
 - [x] Create sample tests
-- [x] Setup integration tests — 114 tests, all passing (xUnit + Testcontainers)
+- [x] Setup integration tests — 117 tests, all passing (xUnit + Testcontainers)
 - [ ] Setup E2E tests with Playwright (optional)
 
 ## Phase 6: Advanced Features ✅ COMPLETE
@@ -180,7 +180,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Implement CSRF protection (API calls use JWT Bearer; the refresh cookie is Partitioned and read only by `/auth/refresh` and `/auth/logout`, which require an `X-Requested-With` header; CSRF posture documented in SecurityHeadersMiddleware)
 - [x] Add rate limiting on API (fixed window per client IP on auth + global endpoints; `X-Forwarded-For` trusted only on App Service)
 - [x] Setup security headers (X-Content-Type-Options, X-Frame-Options, CSP, Referrer-Policy, CORP, Permissions-Policy)
-- [x] Implement input sanitization (InputSanitizationMiddleware strips HTML/script tags from all JSON request bodies)
+- [x] Prevent stored HTML/script from running (React and the email templates escape text when showing it; the middleware that stripped it on input was removed because it deleted real text, AUD-02)
 - [x] Add SQL injection protection (EF Core parameterized queries throughout)
 - [x] Review and restrict CORS origins (explicit AllowedOrigins list in appsettings.json; no wildcard)
 
@@ -215,7 +215,7 @@ Use this checklist to track your progress in implementing the full application.
 - [x] Full deployment script (`infra/scripts/deploy.ps1`) — runs what-if, Bicep deploy, firewall rule, EF migrations, backend zip-deploy, frontend SWA deploy in one command
 
 ### CI/CD Pipelines ✅ COMPLETE
-- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (106), integration tests (114), frontend type-check + lint + unit tests (145) + production build
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`) — runs on every PR/push to main: backend unit tests (106), integration tests (117), frontend type-check + lint + unit tests (145) + production build
 - [x] GitHub Actions backend deploy (`.github/workflows/deploy-backend.yml`) — triggered on push to `main` when `backend/` changes; builds, publishes linux-x64, zip-deploys to App Service, verifies `/health`. The app applies EF migrations itself at startup; the workflow only runs them on a manual dispatch
 - [x] GitHub Actions frontend deploy (`.github/workflows/deploy-frontend.yml`) — triggered on push to `main` when `frontend/` changes; builds with production env vars, deploys to Static Web App
 
@@ -271,10 +271,10 @@ Whole-repo audit of `39de595`. "Proven" means reproduced against a test database
 Must fix:
 
 - [x] **AUD-01** — firm owners and admins can create `PlatformSuperAdmin` users, who can list every company (proven)
-- [ ] **AUD-02** — `InputSanitizationMiddleware` deletes text between `<` and `>`, so "is <$5000 if late by >30 days" is saved as "is 30 days" (proven)
-- [ ] **AUD-03** — project start and end dates show one day early in US time zones (`formatDate`)
-- [ ] **AUD-04** — a registration that fails after saving the company blocks that company email for good (proven)
-- [ ] **AUD-05** — emails are case-sensitive: `Owner@Test.com` can't sign in as `owner@test.com`, and both can exist (proven)
+- [x] **AUD-02** — `InputSanitizationMiddleware` deletes text between `<` and `>`, so "is <$5000 if late by >30 days" is saved as "is 30 days" (proven)
+- [x] **AUD-03** — project start and end dates show one day early in US time zones (`formatDate`)
+- [x] **AUD-04** — a registration that fails after saving the company blocks that company email for good (proven)
+- [x] **AUD-05** — emails are case-sensitive: `Owner@Test.com` can't sign in as `owner@test.com`, and both can exist (proven)
 - [x] **AUD-06** — Viewers can create and edit projects and upload documents through the API (proven for creating projects)
 - [x] **AUD-07** — an admin can deactivate the firm's owner through the API (proven)
 - [ ] **AUD-08** — uploads started together can exceed the storage quota (proven: 180%)
@@ -296,6 +296,7 @@ Nice to have:
 
 Operations:
 
+- [ ] Before deploying AUD-05, look for accounts whose emails differ only by case: `SELECT lower("Email"), count(*) FROM "Users" GROUP BY 1 HAVING count(*) > 1;`. Only one of each pair can sign in afterwards
 - [ ] Check the live `Users` table for platform roles (5 or 6) that aren't Lawgate staff, because AUD-01 was live
 
 ## Phase 8: Production Launch
@@ -462,7 +463,6 @@ Rules: nobody can grant a permission they don't have; a firm always keeps one ac
 - `IEmailService` + `ConsoleEmailService` (logs to console + `logs/emails/` files); `AcsEmailService` for Production
 - Rate limiting: `FixedWindowLimiter` on auth (10/min) and global (100/min)
 - Security headers middleware: CSP, X-Frame-Options, Referrer-Policy, CORP, Permissions-Policy
-- Input sanitization middleware: strips HTML/script from all JSON request bodies
 - In-memory caching: `IMemoryCache` on `CompanyService` (5-min TTL, cache-busting on update)
 - API XML documentation: `GenerateDocumentationFile=true` in .csproj; comments on all 7 controllers; wired into Swagger
 - Dark mode: Tailwind `darkMode: 'class'`; `useDarkMode` hook (persists to localStorage, respects OS preference)

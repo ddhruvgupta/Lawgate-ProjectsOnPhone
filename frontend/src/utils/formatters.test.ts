@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { formatBytes, formatDate, formatDateTime } from './formatters'
 
 describe('formatBytes', () => {
@@ -48,6 +48,16 @@ describe('formatDate', () => {
     const result = formatDate('2024-06-15T12:30:00.000Z')
     // Should not contain AM/PM or colon for time
     expect(result).not.toMatch(/\d{1,2}:\d{2}/)
+  })
+})
+
+describe('formatDate in US time zones', () => {
+  afterEach(() => vi.unstubAllEnvs())
+
+  it('keeps the day of a date without a time, and shows timestamps in local time', () => {
+    vi.stubEnv('TZ', 'America/New_York')
+    expect(formatDate('2026-03-01')).toBe('Mar 1, 2026')
+    expect(formatDate('2026-03-01T02:00:00Z')).toBe('Feb 28, 2026')
   })
 })
 
