@@ -118,16 +118,15 @@ public class AuthService : IAuthService
                 CreatedBy = "System"
             };
 
-            _context.Companies.Add(company);
-            await _context.SaveChangesAsync();
-
             // Hash password
             var passwordHash = BCrypt.Net.BCrypt.HashPassword(registerDto.Password);
+
+            var rawVerificationToken = GenerateSecureToken();
 
             // Create user as company owner
             var user = new User
             {
-                CompanyId = company.Id,
+                Company = company,
                 FirstName = registerDto.FirstName,
                 LastName = registerDto.LastName,
                 Email = registerDto.Email,
@@ -136,20 +135,18 @@ public class AuthService : IAuthService
                 Role = UserRole.CompanyOwner,
                 IsActive = true,
                 IsEmailVerified = false,
+                EmailVerificationToken = HashToken(rawVerificationToken),
+                EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24),
                 CreatedAt = DateTime.UtcNow,
                 CreatedBy = "System"
             };
 
+            // Saves the company too, so a failure can't leave a company without an owner.
             _context.Users.Add(user);
             await _context.SaveChangesAsync();
 
             _logger.LogInformation("New company registered: {CompanyName} with owner: {Email}",
                 company.Name, user.Email);
-
-            // Generate email verification token
-            var rawVerificationToken = GenerateSecureToken();
-            user.EmailVerificationToken = HashToken(rawVerificationToken);
-            user.EmailVerificationTokenExpiry = DateTime.UtcNow.AddHours(24);
 
             var response = IssueTokens(user, new UserSession { User = user });
             await _context.SaveChangesAsync();

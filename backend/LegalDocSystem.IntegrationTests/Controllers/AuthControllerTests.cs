@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using FluentAssertions;
+using LegalDocSystem.Application.DTOs.Auth;
+using LegalDocSystem.Application.Interfaces;
 using LegalDocSystem.Domain.Entities;
 using LegalDocSystem.Infrastructure.Data;
 using LegalDocSystem.IntegrationTests.Infrastructure;
@@ -630,5 +632,43 @@ public class AuthControllerTests : IAsyncLifetime
         });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Emails_IgnoreCaseAndOuterSpaces()
+    {
+        (await _client.PostAsJsonAsync("/api/auth/register", ValidRegisterPayload("Mixed.Case@Integration.com", "Mixed.Co@Integration.com")))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        await UpdateUserAsync("mixed.case@integration.com", u => u.IsEmailVerified = true);
+
+        await _factory.GetAuthTokenAsync(_client, " MIXED.case@integration.com ", "Secure@1234");
+
+        (await _client.PostAsJsonAsync("/api/auth/register", ValidRegisterPayload("MIXED.CASE@integration.com", "other.co@integration.com")))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await _client.PostAsJsonAsync("/api/auth/register", ValidRegisterPayload("other@integration.com", "MIXED.CO@integration.com")))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task Register_WhenItFails_LeavesNoCompanyBehind()
+    {
+        var tooLong = new RegisterDto
+        {
+            CompanyName = "Retry Firm",
+            CompanyEmail = "retry.co@integration.com",
+            FirstName = new string('a', 101),
+            LastName = "Smith",
+            Email = "retry@integration.com",
+            Password = "Secure@1234",
+        };
+        (await _client.PostAsJsonAsync("/api/auth/register", tooLong)).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        // Call the service directly too, past the length check, so the save itself fails.
+        using var scope = _factory.Services.CreateScope();
+        var register = () => scope.ServiceProvider.GetRequiredService<IAuthService>().RegisterAsync(tooLong);
+        await register.Should().ThrowAsync<DbUpdateException>();
+
+        (await _client.PostAsJsonAsync("/api/auth/register", ValidRegisterPayload("retry@integration.com", "retry.co@integration.com")))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
     }
 }

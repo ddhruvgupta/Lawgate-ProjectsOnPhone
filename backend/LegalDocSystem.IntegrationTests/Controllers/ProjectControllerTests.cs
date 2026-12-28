@@ -316,4 +316,15 @@ public class ProjectControllerTests : IAsyncLifetime
         var response = await memberClient.DeleteAsync($"/api/projects/{id}");
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
+
+    [Fact]
+    public async Task CreateProject_KeepsAngleBracketsInText()
+    {
+        const string text = "Claim is <$5000 if late by >30 days. Email <bob@x.com>";
+
+        var response = await _client.PostAsJsonAsync("/api/projects", new { name = "Brackets", description = text });
+
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        doc.RootElement.GetProperty("description").GetString().Should().Be(text);
+    }
 }

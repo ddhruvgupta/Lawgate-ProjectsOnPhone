@@ -1,5 +1,6 @@
 using LegalDocSystem.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 
 namespace LegalDocSystem.Infrastructure.Data;
 
@@ -20,6 +21,10 @@ public class ApplicationDbContext : DbContext
     public DbSet<ProjectPermission> ProjectPermissions { get; set; }
     public DbSet<AuditLog> AuditLogs { get; set; }
 
+    // EF applies this to saved values and to values compared in queries, so every lookup ignores case.
+    private static readonly ValueConverter<string, string> NormalizedEmail =
+        new(email => email.Trim().ToLowerInvariant(), email => email);
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -29,7 +34,7 @@ public class ApplicationDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Name).IsRequired().HasMaxLength(200);
-            entity.Property(e => e.Email).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Email).IsRequired().HasMaxLength(200).HasConversion(NormalizedEmail);
             entity.HasIndex(e => e.Email).IsUnique();
             entity.Property(e => e.Phone).HasMaxLength(50);
             entity.Property(e => e.Address).HasMaxLength(500);
@@ -52,7 +57,7 @@ public class ApplicationDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.FirstName).IsRequired().HasMaxLength(100);
             entity.Property(e => e.LastName).IsRequired().HasMaxLength(100);
-            entity.Property(e => e.Email).IsRequired().HasMaxLength(200);
+            entity.Property(e => e.Email).IsRequired().HasMaxLength(200).HasConversion(NormalizedEmail);
             entity.Property(e => e.PasswordHash).IsRequired();
             entity.HasIndex(e => new { e.CompanyId, e.Email }).IsUnique();
             

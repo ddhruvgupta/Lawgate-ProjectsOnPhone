@@ -151,6 +151,19 @@ No schema change. The migrations for versions 1.0 – 1.6 above were replaced by
 
 ### Template for New Entries
 ```markdown
+## Version 1.9.0 - Lowercase Emails (2026-12-27)
+
+### Data Migrations
+- **Companies**, **Users**: `Email` lowercased. Where two rows differ only by case, one gets the lowercase email (the already lowercase one, else the oldest) and the other is left unchanged
+
+### Breaking Changes
+- A user left unchanged in such a pair can no longer sign in, because sign-in looks for the lowercase email
+
+### Migration Notes
+- No schema change. Migration: `NormalizeEmails`. The original spelling isn't kept, so rolling back doesn't restore it
+
+---
+
 ## Version X.Y.Z - Feature Name (YYYY-MM-DD)
 
 ### Tables Added
