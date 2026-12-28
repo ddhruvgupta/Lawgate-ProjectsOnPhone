@@ -5,8 +5,8 @@
 | Suite | Framework | Location | Tests |
 |-------|-----------|----------|-------|
 | Backend unit tests | xUnit + EF Core InMemory | `backend/LegalDocSystem.UnitTests/` | 106 |
-| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 117 |
-| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 160 |
+| Backend integration tests | xUnit + Testcontainers | `backend/LegalDocSystem.IntegrationTests/` | 118 |
+| Frontend tests | Vitest + React Testing Library | `frontend/src/` | 161 |
 
 ---
 

@@ -62,6 +62,12 @@ dotnet test backend/LegalDocSystem.IntegrationTests --verbosity normal
 - **Arrange** project owned by company A; user authenticated for company B
 - **Assert** `403 Forbidden`
 
+### TC-SQI-10 — Uploads confirmed together cannot exceed the quota
+- **Arrange** room for exactly three 1000-byte files; six uploads started
+- **Act** confirm all six at the same time
+- **Assert** three return `200 OK`; the other three return `400 Bad Request` with "Company storage quota exceeded", become `Failed` and lose their file; used storage equals the quota
+- **File** `DocumentControllerTests.ParallelUploads_CannotExceedTheQuota`
+
 ## SAS token test cases
 
 ### TC-SQI-SAS-01 — SAS URL expires after configured duration
